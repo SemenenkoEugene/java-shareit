@@ -1,0 +1,464 @@
+application: frontend
+feature: booking_creation
+status: implemented
+implementation_status: implemented
+
+purpose:
+  summary: "Позволить явно выбранному dev-пользователю создать бронирование доступной вещи из результата поиска."
+  scope:
+    in:
+      - "Открытие минимальной формы для вещи из ItemCard."
+      - "Выбор локальных даты и времени начала и окончания бронирования."
+      - "Создание бронирования через внешний HTTP API gateway от имени selectedUserId."
+      - "Состояния формы, защита от повторной отправки, обработка ошибок и устаревших ответов."
+    out:
+      - "Просмотр списка бронирований."
+      - "Подтверждение или отклонение бронирования владельцем."
+      - "Редактирование или отмена созданного бронирования."
+      - "Проверка пересечений интервалов и календарь занятости."
+      - "Production-аутентификация, React Router, Redux, UI-библиотеки и новые зависимости."
+
+dependencies:
+  catalog:
+    specification: specs/frontend/catalog.yaml
+    reused_behavior:
+      - "Поиск, жизненный цикл результатов и базовый состав ItemCard остаются ответственностью catalog.yaml."
+      - "Эта спецификация заменяет только описанное в catalog.yaml временное disabled-поведение кнопки 'Забронировать'."
+    no_duplication: "Требования поиска, debounce, пагинации и отображения Item не повторяются здесь."
+  user_selection:
+    specification: specs/frontend/user-selection.yaml
+    reused_behavior:
+      - "selectedUserId берётся только из существующего dev-only selector."
+      - "Выбор пользователя не является аутентификацией и не доказывает личность."
+      - "Без явного выбора пользователя запрос бронирования не отправляется."
+    no_duplication: "Загрузка пользователей, retry, сортировка и жизненный цикл selector определены user-selection.yaml."
+  backend_contract:
+    domain: specs/domains/bookings.yaml
+    openapi: specs/openapi/bookings.yaml
+
+source_evidence:
+  frontend:
+    - frontend/src/App.tsx
+    - frontend/src/App.test.tsx
+    - frontend/src/api/bookingApi.ts
+    - frontend/src/api/bookingApi.test.ts
+    - frontend/src/components/BookingDialog.tsx
+    - frontend/src/components/ItemCard.tsx
+    - frontend/src/components/ItemCard.test.tsx
+    - frontend/src/components/UserSelector.tsx
+    - frontend/src/api/itemApi.ts
+    - frontend/src/api/userApi.ts
+    - frontend/src/types/Item.ts
+    - frontend/vite.config.ts
+  gateway:
+    - gateway/src/main/java/ru/practicum/shareit/booking/BookingController.java
+    - gateway/src/main/java/ru/practicum/shareit/booking/BookingClient.java
+    - gateway/src/main/java/ru/practicum/shareit/client/BaseClient.java
+    - gateway/src/main/java/ru/practicum/shareit/exception/ErrorHandler.java
+    - gateway/src/test/java/ru/practicum/shareit/booking/BookingControllerTest.java
+    - gateway/src/test/java/ru/practicum/shareit/booking/BookingClientTest.java
+    - gateway/src/test/java/ru/practicum/shareit/booking/dto/GeneratedBookingRecordsTest.java
+  server:
+    - server/src/main/java/ru/practicum/shareit/booking/BookingController.java
+    - server/src/main/java/ru/practicum/shareit/booking/BookingServiceImpl.java
+    - server/src/main/java/ru/practicum/shareit/booking/BookingRepository.java
+    - server/src/main/java/ru/practicum/shareit/booking/Booking.java
+    - server/src/main/java/ru/practicum/shareit/booking/BookingMapper.java
+    - server/src/main/java/ru/practicum/shareit/exception/CustomExceptionHandler.java
+    - server/src/main/resources/schema.sql
+    - server/src/test/java/ru/practicum/shareit/booking/BookingControllerTest.java
+    - server/src/test/java/ru/practicum/shareit/booking/BookingJsonTest.java
+    - server/src/test/java/ru/practicum/shareit/booking/BookingServiceTest.java
+
+confirmed_current_state:
+  frontend:
+    booking_button: "ItemCard открывает BookingDialog для available Item при выбранном пользователе и отсутствии другого submitting."
+    state_owner: "App хранит selectedUserId, активную вещь, глобальный pending-флаг и unknown-outcome notice; BookingDialog хранит поля и состояние формы."
+    http_client: "bookingApi использует Browser Fetch API, status-based HTTP errors, nullable-aware response validation и AbortSignal."
+    booking_api: implemented
+    booking_proxy: "/bookings проксируется Vite в gateway:8080"
+  catalog_backend:
+    search_result: "Текущий server-поиск выбирает только Item.available=true, но ItemCard всё равно должен учитывать поле available из полученного объекта."
+    owner_identity: "Item, используемый frontend, не содержит ownerId; frontend не может заранее определить собственную вещь."
+
+gateway_api:
+  operation: create_booking
+  target: gateway
+  method: POST
+  path: /bookings
+  request_headers:
+    Content-Type: application/json
+    X-Sharer-User-Id:
+      required: true
+      value: "String(selectedUserId)"
+      gateway_type: Long
+  request_body:
+    media_type: application/json
+    schema: CreateBookingRequest
+    fields:
+      start:
+        json_type: string
+        backend_type: LocalDateTime
+        required: true
+        nullable: false
+        format: "ISO local date-time без timezone/offset; канонический proposed frontend-формат yyyy-MM-dd'T'HH:mm:ss"
+      end:
+        json_type: string
+        backend_type: LocalDateTime
+        required: true
+        nullable: false
+        format: "ISO local date-time без timezone/offset; канонический proposed frontend-формат yyyy-MM-dd'T'HH:mm:ss"
+      itemId:
+        json_type: number
+        backend_type: Long
+        required: true
+        nullable: false
+        source: "item.id выбранной ItemCard"
+    additional_fields: "Не отправлять."
+  success:
+    http_status: 200
+    schema: BookingResponse
+    response_fields:
+      id: { json_type: number, backend_type: Long, nullable: true, required_by_openapi: false }
+      start: { json_type: string, backend_type: LocalDateTime, nullable: true, required_by_openapi: false }
+      end: { json_type: string, backend_type: LocalDateTime, nullable: true, required_by_openapi: false }
+      status:
+        json_type: string
+        nullable: true
+        required_by_openapi: false
+        enum: [WAITING, APPROVED, REJECTED, CANCELED]
+      booker:
+        json_type: object
+        nullable: true
+        required_by_openapi: false
+        fields:
+          id: { json_type: number, nullable: true, required_by_openapi: false }
+      item:
+        json_type: object
+        nullable: true
+        required_by_openapi: false
+        fields:
+          id: { json_type: number, nullable: true, required_by_openapi: false }
+          name: { json_type: string, nullable: true, required_by_openapi: false }
+    observed_create_response: "Текущий BookingMapper заполняет все поля, вложенные id/name и status=WAITING; frontend не должен усиливать nullable OpenAPI-контракт до обязательного."
+  confirmed_failures:
+    - { status: 400, conditions: "Отсутствующее/неразбираемое тело или header, отсутствующие поля, start/end не в будущем, end не позже start, недоступная вещь." }
+    - { status: 404, conditions: "Пользователь или вещь не найдены либо пользователь является владельцем вещи." }
+  other_failures: "Другие non-2xx, включая возможные инфраструктурные 5xx, обрабатываются как общий HTTP failure; их schema и полный набор статусов контрактом не определены."
+
+date_time_rules:
+  input:
+    control: "Два обязательных input type=datetime-local: start и end."
+    precision: "Реализован шаг 60 секунд; пользователь выбирает минуты."
+    browser_value: "Ожидаемая форма значения — yyyy-MM-dd'T'HH:mm."
+  serialization:
+    algorithm:
+      - "Не использовать Date.toISOString(), UTC-преобразование и суффикс Z."
+      - "Для валидного минутного значения добавить ':00' и отправить yyyy-MM-dd'T'HH:mm:ss."
+      - "Передать локальные компоненты как LocalDateTime без offset и timezone."
+    examples:
+      - { input: "2030-01-02T10:15", json: "2030-01-02T10:15:00" }
+  comparison:
+    client_now: "На submit сравнить start с текущим временем браузера; start должен быть строго позже."
+    interval: "end должен быть строго позже start; равенство запрещено."
+    html_min: "Можно выставлять динамический min для UX, но он не заменяет submit-валидацию."
+  timezone:
+    confirmed: "HTTP-контракт использует LocalDateTime и не передаёт offset, zone id или timezone. Gateway и server сравнивают полученное wall-clock значение со своим LocalDateTime.now()."
+    consequence: "При разных timezone браузера, gateway и server одно значение может обозначать разные реальные моменты и пройти клиентскую, но не backend-валидацию."
+    dst_boundary: "Поведение неоднозначных или несуществующих локальных времён при переходе DST контрактом не определено."
+    proposed_for_pet_project: "Сохранить LocalDateTime-контракт и явно не обещать межзонную семантику; не добавлять скрытую UTC-конвертацию только во frontend."
+  boundary_cases:
+    - "start, равный текущему времени backend, отклоняется; задержка между проверкой UI и обработкой запроса может превратить почти граничное значение в прошедшее."
+    - "end в прошлом невозможен при одновременно валидных start > now и end > start. Gateway дополнительно применяет @Future к end."
+    - "Пустое, неразбираемое или календарно невалидное значение не отправляется."
+
+backend_guarantees:
+  normal_request_processing:
+    - id: FE-BOOK-BE-001
+      rule: "Gateway требует Long header X-Sharer-User-Id и валидный CreateBookingRequest."
+    - id: FE-BOOK-BE-002
+      rule: "Server проверяет существование пользователя до загрузки вещи и проверяет существование itemId."
+    - id: FE-BOOK-BE-003
+      rule: "На момент сервисной проверки Item.available должен быть true."
+    - id: FE-BOOK-BE-004
+      rule: "Владелец вещи не может создать бронирование своей вещи; ответ — 404."
+    - id: FE-BOOK-BE-005
+      rule: "start и end не могут быть null; start должен быть строго позже server LocalDateTime.now(), end — строго позже start."
+    - id: FE-BOOK-BE-006
+      rule: "Новое сохранённое бронирование получает WAITING. Для APPROVED или REJECTED требуется отдельное решение владельца через другой endpoint."
+    - id: FE-BOOK-BE-007
+      rule: "Сохранение выполняется в транзакции и ссылается на существующие User и Item через внешние ключи."
+  qualification: "Гарантии availability и отсутствия собственного бронирования относятся к выполненной сервисной проверке; создание не блокирует Item и не защищено от параллельного изменения Item."
+
+frontend_validation:
+  purpose: "Только быстрый UX feedback; backend остаётся источником истины."
+  submit_requirements:
+    - "selectedUserId не null и остаётся тем же, для которого открыта форма."
+    - "Выбрана вещь с item.available=true и item.id, для которого Number.isSafeInteger(item.id) возвращает true."
+    - "start и end заполнены и разбираются как локальные date-time значения."
+    - "start строго позже текущего времени браузера на момент submit."
+    - "end строго позже start."
+  messages:
+    required: "Укажите дату и время начала и окончания."
+    future_start: "Начало должно быть позже текущего времени."
+    ordered_interval: "Окончание должно быть позже начала."
+    user_required: "Выберите пользователя."
+    unavailable: "Вещь недоступна для бронирования."
+  limitations:
+    - "Frontend не может подтвердить существование выбранных User/Item на момент записи."
+    - "Frontend не может надёжно определить владельца: ownerId отсутствует в данных каталога."
+    - "Frontend не может гарантировать совпадение часов и timezone с backend."
+    - "Frontend не должен считать свою валидацию защитой от изменённого вручную запроса."
+
+implemented_ui:
+  architecture:
+    state: "Локальный React state в App и одном компоненте формы; Redux и routing не требуются."
+    api: "Небольшая bookingApi-функция поверх fetch; без новой зависимости."
+    active_form: "Одновременно существует не более одной формы бронирования."
+  item_card:
+    button_text: "Забронировать"
+    action: "Передать выбранный Item в callback App и открыть форму."
+    enabled_when: "selectedUserId выбран, item.available=true и нет активной отправки другой формы."
+    disabled_when:
+      - "selectedUserId отсутствует."
+      - "item.available не true."
+      - "Выполняется submit активной формы."
+    note: "Собственную вещь нельзя надёжно отключить заранее; backend вернёт 404."
+  form:
+    presentation: "Условно отрисованный минимальный modal dialog без UI-библиотеки."
+    context: "Показать имя вещи и неизменяемый itemId только как контекст; itemId не вводится пользователем."
+    fields:
+      - { name: start, label: "Начало бронирования", type: datetime-local, required: true }
+      - { name: end, label: "Окончание бронирования", type: datetime-local, required: true }
+    controls: ["Забронировать", "Отмена/Закрыть"]
+  state_machine:
+    idle:
+      condition: "Форма закрыта, выбранной для бронирования вещи нет."
+    editing:
+      condition: "Форма открыта; поля редактируются."
+      submit: "Доступен только при выполненной клиентской валидации."
+    submitting:
+      condition: "Актуальный POST выполняется."
+      behavior:
+        - "Отключить поля, submit и все кнопки бронирования; close/Escape остаются доступны для отмены клиентского ожидания."
+        - "Показать текстовый индикатор отправки."
+        - "Повторный submit синхронно игнорировать guard-проверкой, даже если событие пришло до React rerender."
+    success:
+      condition: "Актуальный запрос завершился HTTP 200 и получен JSON, совместимый с nullable BookingResponse."
+      behavior:
+        - "Показать подтверждение, что заявка создана и ожидает решения владельца."
+        - "Показать id, только если он присутствует и пригоден для отображения."
+        - "Не удалять Item из каталога и не менять available: создание WAITING не меняет Item.available."
+        - "Разрешить закрыть форму; новый submit из success не выполнять."
+    error:
+      condition: "Актуальный запрос получил non-2xx, сетевую ошибку либо некорректный success JSON."
+      behavior:
+        - "Сохранить введённые start/end для исправления или ручного retry."
+        - "Разрешить закрытие и повторную отправку после новой клиентской проверки."
+        - "Не выполнять автоматический retry."
+
+request_lifecycle:
+  identity: "Каждый submit получает монотонный bookingCycleId и snapshot {selectedUserId, itemId, start, end}."
+  duplicate_protection:
+    - "Флаг/ref inFlight устанавливается до вызова fetch и сбрасывается только актуальным циклом."
+    - "Пока inFlight=true новый submit и открытие другой ItemCard запрещены."
+    - "Backend idempotency отсутствует; UI-защита уменьшает случайные дубли, но не даёт exactly-once."
+  user_change:
+    editing_or_error_or_success: "Закрыть форму, очистить её transient state и не переносить данные к новому пользователю."
+    submitting: "Инвалидировать cycle, вызвать AbortController.abort(), закрыть форму и не применять последующие success/error/finally старого пользователя."
+    warning: "Abort браузерного POST не гарантирует отмену уже обработанного server-запроса; старое бронирование могло быть сохранено."
+  item_change:
+    editing_or_error_or_success: "Клик по другой доступной ItemCard заменяет snapshot вещи и открывает чистую форму; данные предыдущей формы не переносятся."
+    submitting: "Смена выбранной вещи через UI запрещена до завершения актуального submit."
+    catalog_refresh: "Изменение query или списка карточек не должно молча менять itemId уже открытой формы; форма хранит snapshot выбранной вещи."
+  close:
+    editing_or_error_or_success: "Закрыть без HTTP-запроса, очистить item/start/end/error/response и вернуть фокус на открывшую кнопку, если она ещё существует."
+    submitting: "Явное закрытие или Escape инвалидирует cycle, вызывает AbortController.abort(), закрывает форму и показывает persistent notice, что server outcome неизвестен и повтор может создать дубль."
+  unmount: "AbortController отменяет ожидание fetch, cycle инвалидируется; результат не применяется. Фактический server outcome может остаться неизвестным."
+  stale_response: "Только совпадающий cycleId и неизменный user snapshot может менять state; устаревшие then/catch/finally ничего не меняют."
+
+response_handling:
+  success_json:
+    - "После HTTP 200 разобрать JSON как unknown, проверить верхний уровень object."
+    - "Разрешить отсутствующие/null поля согласно OpenAPI; присутствующие поля проверять по указанным типам и enum."
+    - "Некорректный JSON/shape считать ошибкой ответа, но сообщить, что результат создания может быть неизвестен; автоматически не повторять POST."
+  http_errors:
+    policy: "Не зависеть от JSON error body и не выдумывать errorCode."
+    mapping:
+      400: "Не удалось создать бронирование: проверьте даты и доступность вещи (HTTP 400)."
+      404: "Пользователь или вещь не найдены либо бронирование этой вещи недоступно (HTTP 404)."
+      other: "Не удалось создать бронирование: HTTP <status>."
+    body: "Тело ошибки может иметь разные формы на gateway и server; его поля не являются обязательным frontend-контрактом этой функции."
+  network_error:
+    AbortError: "Не показывать для заведомо инвалидированного цикла."
+    other: "Показать безопасное сообщение Error.message либо общий fallback; отдельно предупредить, что результат отправки неизвестен и повтор может создать дубль."
+
+accessibility:
+  - "Форма имеет role=dialog, aria-modal=true и доступное имя через видимый heading."
+  - "Каждый datetime-local связан с видимым label; ошибки связаны с полями через aria-describedby."
+  - "Общая ошибка/успех объявляются через role=alert или подходящий aria-live region без дублирующих объявлений."
+  - "При открытии фокус переходит на start; Tab остаётся внутри modal dialog."
+  - "После закрытия фокус возвращается на кнопку ItemCard, если она всё ещё в DOM, иначе — на безопасный элемент каталога."
+  - "В submitting disabled-состояния и текстовый индикатор доступны не только визуально."
+  - "Escape эквивалентен закрытию во всех состояниях; в submitting дополнительно показывается unknown-outcome notice."
+
+missing_backend_checks:
+  separate_task_required:
+    - id: FE-BOOK-GAP-001
+      description: "Нет проверки пересекающихся бронирований ни в create, ни в BookingRepository/schema.sql."
+      impact: "Один Item может получить несколько пересекающихся WAITING/APPROVED bookings."
+    - id: FE-BOOK-GAP-002
+      description: "Нет idempotency key или уникального ограничения для повторного POST."
+      impact: "Double click, retry после timeout или повторная вкладка могут создать дубли."
+    - id: FE-BOOK-GAP-003
+      description: "Create не блокирует Item; проверка available и save не защищены от конкурентного изменения доступности."
+    - id: FE-BOOK-GAP-004
+      description: "Не определён единый timezone/offset-контракт для LocalDateTime и серверные часы."
+    - id: FE-BOOK-GAP-005
+      description: "Нет стабильной общей error-response schema для всех gateway validation, proxied server и infrastructure failures."
+
+contract_mismatches:
+  - id: FE-BOOK-MISMATCH-001
+    severity: resolved
+    confirmed: true
+    description: "frontend/vite.config.ts теперь проксирует /bookings вместе с /items и /users в gateway:8080."
+  - id: FE-BOOK-MISMATCH-002
+    severity: product_risk
+    confirmed: true
+    description: "Каталог не сообщает ownerId, поэтому UI не может распознать попытку бронирования собственной вещи до ответа 404."
+  - id: FE-BOOK-MISMATCH-003
+    severity: contract_clarity
+    confirmed: true
+    description: "OpenAPI описывает nullable/optional поля BookingResponse, хотя текущий create mapper фактически заполняет их; frontend следует OpenAPI."
+  - id: FE-BOOK-MISMATCH-004
+    severity: data_range
+    confirmed: true
+    description: "OpenAPI int64 шире безопасного диапазона JavaScript number; минимальный frontend принимает для отправки и отображения ID только из Number.isSafeInteger."
+
+acceptance_criteria:
+  - id: FE-BOOK-001
+    given: "selectedUserId отсутствует или item.available не true."
+    when: "ItemCard отображается."
+    then: "Кнопка бронирования недоступна и POST /bookings не может быть инициирован."
+  - id: FE-BOOK-002
+    given: "Выбран пользователь и доступная вещь."
+    when: "Пользователь нажимает 'Забронировать'."
+    then: "Открывается одна доступная форма с snapshot itemId, пустыми start/end и фокусом на start."
+  - id: FE-BOOK-003
+    given: "start/end пусты, невалидны, start не позже browser now либо end не позже start."
+    when: "Пользователь пытается отправить форму."
+    then: "POST не отправляется, показываются связанные с полями сообщения."
+  - id: FE-BOOK-004
+    given: "Форма валидна для userId=42 и itemId=7."
+    when: "Начинается submit."
+    then: "Отправляется ровно один POST /bookings с X-Sharer-User-Id: 42, Content-Type: application/json и только itemId=7/start/end в локальном формате с секундами и без Z/offset."
+  - id: FE-BOOK-005
+    given: "POST находится в submitting."
+    when: "Происходит повторный submit или клик по другой кнопке бронирования."
+    then: "Второй POST не отправляется; поля и controls остаются недоступны до завершения актуального цикла."
+  - id: FE-BOOK-006
+    given: "Актуальный POST вернул HTTP 200 и совместимый BookingResponse."
+    when: "Ответ применяется."
+    then: "UI переходит в success, сообщает о WAITING/ожидании решения владельца, не меняет Item.available и позволяет закрыть форму."
+  - id: FE-BOOK-007
+    given: "Актуальный POST вернул 400, 404 или другой non-2xx."
+    when: "Ошибка применяется."
+    then: "UI переходит в error, показывает status-based сообщение без зависимости от error JSON, сохраняет поля и не делает auto-retry."
+  - id: FE-BOOK-008
+    given: "Актуальный POST завершился network error или некорректным success body."
+    when: "Ошибка применяется."
+    then: "UI сообщает, что outcome может быть неизвестен и retry может создать дубль."
+  - id: FE-BOOK-009
+    given: "Форма открыта без активного submit."
+    when: "selectedUserId меняется."
+    then: "Форма закрывается и полностью сбрасывается; данные не переходят новому пользователю."
+  - id: FE-BOOK-010
+    given: "POST пользователя A выполняется."
+    when: "selectedUserId меняется на B или компонент размонтируется."
+    then: "Запрос abort/invalidate; поздние success/error/finally не меняют UI пользователя B, при этом UI не утверждает, что server точно отменил создание."
+  - id: FE-BOOK-011
+    given: "Форма editing/error/success открыта для вещи A."
+    when: "Пользователь выбирает вещь B."
+    then: "Форма получает новый snapshot B, очищает даты и transient result; itemId A не используется."
+  - id: FE-BOOK-012
+    given: "Форма открыта для вещи, исчезнувшей из актуальных результатов поиска."
+    when: "Каталог обновляется."
+    then: "itemId формы не подменяется другой карточкой; закрытие возвращает фокус на безопасный элемент, если исходной кнопки больше нет."
+  - id: FE-BOOK-013
+    given: "Форма editing/error/success открыта."
+    when: "Пользователь нажимает Отмена/Закрыть или Escape."
+    then: "Запрос не создаётся, состояние формы очищается, фокус восстанавливается."
+  - id: FE-BOOK-014
+    given: "Форма находится в submitting."
+    when: "Пользователь пытается закрыть её или нажимает Escape."
+    then: "Клиентское ожидание abort/invalidate, форма закрывается, поздний ответ игнорируется и показывается предупреждение о неизвестном server outcome."
+
+test_scenarios:
+  component:
+    - "Кнопка выключена без selectedUserId и для unavailable Item; доступна при выбранном пользователе и available=true."
+    - "Открытие формы создаёт правильный item snapshot, фокус, labels и dialog semantics."
+    - "Required, неразбираемая дата, start<=now, end=start и end<start не вызывают fetch."
+    - "Граничный start, ставший прошедшим между вводом и submit, повторно валидируется."
+    - "Валидные значения минут сериализуются с :00, без Z/offset."
+    - "Успешный HTTP 200 с полным и допустимым nullable/optional BookingResponse переводит UI в success."
+    - "HTTP 400/404/500 показывают status-based сообщения и сохраняют значения формы."
+    - "Network failure и invalid success JSON показывают unknown-outcome предупреждение и не запускают auto-retry."
+    - "Double click и два submit события в одном render cycle создают один fetch."
+    - "Смена пользователя в editing сбрасывает форму; в submitting abort/invalidate старый цикл."
+    - "Поздние success, error и finally старого цикла не меняют актуальное состояние."
+    - "Выбор другой вещи до submit очищает форму; во время submit заблокирован."
+    - "Смена поисковой выдачи не подменяет itemId открытой формы."
+    - "Cancel/close очищает данные; closing submitting abort/invalidate ожидание и показывает unknown-outcome notice; focus restoration имеет fallback."
+  api_unit:
+    - "Точный method/path/headers/body POST /bookings проверены mocked fetch."
+    - "Любой non-2xx отклоняется без обязательного чтения error body."
+    - "AbortSignal передаётся fetch; AbortError различается с обычной сетевой ошибкой."
+    - "Parser принимает nullable/отсутствующие OpenAPI-поля, но отвергает неверные типы и неизвестный status."
+  gateway_contract:
+    - "Gateway @Valid отклоняет missing itemId/start/end и non-future start/end с 400."
+    - "BookingClient передаёт X-Sharer-User-Id и JSON LocalDateTime в server."
+    - "Server create возвращает HTTP 200 и BookingResponse со статусом WAITING."
+  browser_integration:
+    - "Vite proxy содержит маршрут /bookings -> gateway:8080."
+    - "Проверяются header X-Sharer-User-Id, payload без timezone и UI для 200/400/404."
+    - "Повторная отправка и смена dev-пользователя не применяют устаревший ответ."
+
+open_questions:
+  - id: FE-BOOK-OQ-001
+    status: open
+    topic: timezone_contract
+    question: "Какую timezone-семантику должны иметь бронирования при разных зонах браузера и backend: единая zone, offset-aware contract или сохранение текущего локального ограничения?"
+  - id: FE-BOOK-OQ-002
+    status: open
+    topic: duplicate_and_overlap_policy
+    question: "Должны ли запрещаться пересечения и повторы, и какие статусы бронирований участвуют в конфликте?"
+  - id: FE-BOOK-OQ-003
+    status: open
+    topic: unknown_post_outcome
+    question: "Нужен ли idempotency key или endpoint проверки результата перед безопасным retry после network/5xx failure?"
+  - id: FE-BOOK-OQ-004
+    status: implemented
+    topic: success_behavior
+    minimal_option: "Оставлять dialog открытым в success до явного закрытия и не перезапрашивать каталог."
+    rationale: "WAITING не меняет Item.available, а списка бронирований в текущем frontend нет."
+  - id: FE-BOOK-OQ-005
+    status: implemented
+    topic: submitting_close
+    minimal_option: "Разрешить close/Escape во время POST, abort/invalidate клиентское ожидание и явно предупредить об отсутствии гарантии rollback."
+    rationale: "Соответствует реализованному управлению формой и не скрывает неоднозначный outcome при отсутствии idempotency."
+  - id: FE-BOOK-OQ-006
+    status: implemented
+    topic: form_placement
+    minimal_option: "Один modal dialog, управляемый App, вместо независимой формы в каждой ItemCard."
+    rationale: "Минимальное состояние, один активный request и понятная защита от конкурирующих submit без новых библиотек."
+
+assumptions:
+  - id: FE-BOOK-AS-001
+    status: confirmed_from_code
+    statement: "Создание собственной вещи запрещено backend и возвращает 404, хотя frontend не может предсказать это по Item."
+  - id: FE-BOOK-AS-002
+    status: confirmed_from_code
+    statement: "Прошедший start и start, равный server now, запрещены; end должен быть строго позже start."
+  - id: FE-BOOK-AS-003
+    status: implemented_ui_decision
+    statement: "Минутной точности достаточно для минимальной pet-project формы; backend поддерживает более точный LocalDateTime, но UI её не предлагает."

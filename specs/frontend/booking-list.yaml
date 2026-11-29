@@ -1,0 +1,394 @@
+application: frontend
+feature: booking_list
+status: implemented
+implementation_status: implemented
+verification_status: verified_with_limitations
+
+purpose:
+  summary: "Read-only просмотр бронирований явно выбранного текущего dev-пользователя."
+  scope:
+    in:
+      - "Список собственных бронирований и отдельный список бронирований принадлежащих пользователю вещей."
+      - "Серверные фильтры, offset-пагинация, безопасное отображение nullable ответа."
+      - "Загрузка при выборе пользователя и обновление после подтверждённого создания бронирования."
+    out:
+      - "Approve/reject/cancel, редактирование, календарь и проверка пересечений."
+      - "Авторизация, Redux, React Router, UI-библиотеки, новые зависимости и расширение backend."
+  decision_status: "UI-решения реализованы по запросу пользователя; ключи proposed_* сохранены для трассировки исходного предложения. confirmed_backend описывает существующий backend."
+
+dependencies:
+  system: specs/system.yaml
+  domain: specs/domains/bookings.yaml
+  openapi: specs/openapi/bookings.yaml
+  catalog:
+    specification: specs/frontend/catalog.yaml
+    reuse: "Поиск и ItemCard; их debounce и жизненный цикл не дублировать и не связывать с фильтром списка."
+  user_selection:
+    specification: specs/frontend/user-selection.yaml
+    reuse: "Явный selectedUserId в React state, загрузка/retry пользователей, отсутствие автоматического выбора; selector не является аутентификацией."
+  booking_creation:
+    specification: specs/frontend/booking-creation.yaml
+    reuse: "Форма, POST, валидация дат, отмена ожидания и unknown outcome остаются ответственностью booking-creation.yaml. Здесь реализована интеграция успешного POST со списком."
+
+source_evidence:
+  gateway:
+    - gateway/src/main/java/ru/practicum/shareit/booking/BookingController.java
+    - gateway/src/main/java/ru/practicum/shareit/booking/BookingClient.java
+    - gateway/src/main/java/ru/practicum/shareit/booking/dto/RequestBookingStatus.java
+    - gateway/src/main/java/ru/practicum/shareit/client/BaseClient.java
+    - gateway/src/main/java/ru/practicum/shareit/exception/ErrorHandler.java
+    - gateway/src/test/java/ru/practicum/shareit/booking/BookingControllerTest.java
+    - gateway/src/test/java/ru/practicum/shareit/booking/BookingClientTest.java
+    - gateway/src/test/java/ru/practicum/shareit/booking/dto/GeneratedBookingRecordsTest.java
+  server:
+    - server/src/main/java/ru/practicum/shareit/booking/BookingController.java
+    - server/src/main/java/ru/practicum/shareit/booking/BookingServiceImpl.java
+    - server/src/main/java/ru/practicum/shareit/booking/BookingRepository.java
+    - server/src/main/java/ru/practicum/shareit/booking/OffsetBasedPageRequest.java
+    - server/src/main/java/ru/practicum/shareit/booking/BookingMapper.java
+    - server/src/main/java/ru/practicum/shareit/booking/dto/RequestBookingStatus.java
+    - server/src/main/java/ru/practicum/shareit/exception/CustomExceptionHandler.java
+    - server/src/test/java/ru/practicum/shareit/booking/BookingControllerTest.java
+    - server/src/test/java/ru/practicum/shareit/booking/BookingServiceTest.java
+    - server/src/test/java/ru/practicum/shareit/booking/BookingRepositoryTest.java
+    - server/src/test/java/ru/practicum/shareit/booking/BookingJsonTest.java
+  generated:
+    source: "api-contract/build/generated/openapi-bookings/src/main/java/ru/practicum/shareit/generated/booking/dto"
+    inspected_records: [BookingResponse, BookingResponseItem, BookingResponseUser]
+    inspected_enum: BookingStatus
+    policy: "Только чтение существующего output; source of truth — OpenAPI, output не редактировать."
+  frontend:
+    - frontend/src/App.tsx
+    - frontend/src/App.test.tsx
+    - frontend/src/components/BookingDialog.tsx
+    - frontend/src/components/BookingList.tsx
+    - frontend/src/components/BookingList.test.tsx
+    - frontend/src/components/UserSelector.tsx
+    - frontend/src/api/bookingApi.ts
+    - frontend/src/api/bookingApi.test.ts
+    - frontend/src/types/Booking.ts
+    - frontend/vite.config.ts
+    - frontend/package.json
+  verification_basis: "Ранее пройдены Vitest 66/66, ESLint, production build и HTTP-интеграция Vite proxy -> Gateway -> Server -> PostgreSQL. Пользователь подтвердил доступные сценарии ручного чек-листа. Источники и границы подтверждения разделены в verification_results и acceptance_criteria; при синхронизации проверки приложения не повторялись."
+
+confirmed_current_state:
+  technology: "Java 21, Spring Boot 3.5.6, Gradle Wrapper 8.14.6; frontend package.json: React ^19.3.1, TypeScript ~6.0.3, Vite ^8.3.6, Vitest ^5.1.1."
+  architecture: "frontend вызывает gateway по HTTP; gateway и server используют общий api-contract. Указание Gradle 8.5 в AGENTS.md устарело относительно wrapper."
+  frontend: "App хранит selectedUserId и переключение search/bookings; bookingApi реализует POST и GET обоих списков, BookingList — read-only UI."
+  creation_integration: "BookingDialog вызывает onSuccess(userId) после актуального валидного POST response; App увеличивает refresh generation для текущего пользователя."
+  routing: "Относительный /bookings, включая /bookings/owner, уже покрыт Vite proxy на http://localhost:8080 без rewrite."
+
+confirmed_backend:
+  endpoints:
+    own:
+      method: GET
+      path: /bookings
+      relation: "Booking.user.id = selectedUserId: бронирования, созданные пользователем."
+    owner:
+      method: GET
+      path: /bookings/owner
+      relation: "Booking.item.owner.id = selectedUserId: заявки других пользователей на его вещи, не item requests из домена requests."
+  common_request:
+    headers:
+      X-Sharer-User-Id: { required: true, backend_type: Long, value: "String(selectedUserId)" }
+    body: none
+    query:
+      state: { required: false, default: ALL, type: string, allowed: [ALL, CURRENT, PAST, FUTURE, WAITING, REJECTED], case_sensitive: false }
+      from: { required: false, default: 0, type: int32, minimum: 0, meaning: "Абсолютный offset записей, не номер страницы." }
+      size: { required: false, default: 20, type: int32, minimum: 1, maximum: "Не задан отдельно от границы int32." }
+    forwarding: "Gateway нормализует state в enum.name() и передаёт from/size без пересчёта."
+    sorting: "Только start DESC во всех repository list methods; параметра sort нет, вторичного порядка по id нет."
+  filters:
+    ALL: "Без ограничения по времени и статусу."
+    CURRENT: "start < nowStart AND end > nowEnd; два отдельных вызова server LocalDateTime.now()."
+    PAST: "end < server LocalDateTime.now()."
+    FUTURE: "start > server LocalDateTime.now()."
+    WAITING: "status = WAITING без ограничения по времени."
+    REJECTED: "status = REJECTED без ограничения по времени."
+    qualifications:
+      - "Временные фильтры не требуют APPROVED: могут вернуть WAITING, REJECTED или CANCELED."
+      - "Before/After строгие; равенство соответствующему captured now исключено. CURRENT не использует единый снимок now."
+      - "APPROVED и CANCELED допустимы как response status, но как query state дают 400; комбинированного фильтра нет."
+      - "Разбор state игнорирует регистр, но не обрезает пробелы."
+  response:
+    status: 200
+    media_type: application/json
+    shape: "BookingResponse[]; пустой результат — [], без total/count/hasNext/page envelope."
+    all_properties_optional_and_nullable: true
+    fields:
+      id: "Long -> number | null; поле может отсутствовать."
+      start: "LocalDateTime -> string | null, ISO local date-time без Z/offset; поле может отсутствовать."
+      end: "LocalDateTime -> string | null, ISO local date-time без Z/offset; поле может отсутствовать."
+      status: { type: "string | null", enum: [WAITING, APPROVED, REJECTED, CANCELED] }
+      booker: "object | null; единственное поле id — optional nullable Long."
+      item: "object | null; поля id — optional nullable Long, name — optional nullable string."
+    example: '[{"id":5,"start":"2030-01-02T10:15:00","end":"2030-01-02T11:45:00","status":"WAITING","booker":{"id":10},"item":{"id":15,"name":"Пылесос"}}]'
+    mapper: "Обычно заполняет все поля из entity; это не отменяет nullable OpenAPI/generated record."
+    missing_data: "Нет owner/ownerId, имени/email booker, описания/available вещи."
+  rules:
+    - "Оба list service метода сначала проверяют существование пользователя; неизвестный пользователь получает 404, существующий без записей — 200 []."
+    - "Списки выполняются в @Transactional(readOnly = true)."
+    - "Создание назначает WAITING; owner не может бронировать свою вещь. В этой итерации нет операций изменения."
+  failures:
+    statuses:
+      - { status: 400, conditions: "Нет header, header не Long, state не поддержан, from/size не int32, from < 0 или size < 1 во внешнем gateway API." }
+      - { status: 404, conditions: "Пользователь не существует." }
+      - { status: other_non_2xx, conditions: "Общий HTTP failure, включая инфраструктурные 5xx; полный список не специфицирован." }
+    error_body: "Gateway validation обычно {error}; server custom handler — {message,error,localDateTime}; BaseClient пересылает HTTP error bytes/status. Единой гарантированной error schema нет, OpenAPI описывает только 200."
+    direct_server: "Pagination annotations gateway не повторены на server controller; поведение некорректных прямых вызовов server не считать внешним контрактом."
+
+pagination_audit:
+  confirmed: "Оба service используют new OffsetBasedPageRequest(from,size), getOffset() возвращает исходный offset. Ошибка округления from/size до страницы в текущем коде не обнаружена."
+  examples:
+    - "from=1,size=2 выбирает записи с индексами 1 и 2, а не 2 и 3."
+    - "from=3,size=2 выбирает индексы 3 и 4; offset за концом возвращает []."
+  existing_evidence: "Service tests проверяют некратные offset для обоих списков через mocked Pageable.getOffset; gateway tests — передачу offset. BookingRepositoryTest не проверяет SQL offset list-запросов."
+  limitations:
+    - "Порядок при одинаковом start не определён; нет snapshot/cursor. Изменения данных между страницами могут приводить к пропускам/повторам."
+    - "Нет total: полный ответ size записей не доказывает существование следующей страницы."
+    - "Временные выборки могут изменяться с течением времени даже без новых записей."
+    - "Точная offset-пагинация обоих endpoint подтверждена ранее выполненной HTTP-интеграцией по сообщению пользователя; конкретные пары from/size и протокол этого прогона не предоставлены. Примеры выше объясняют контракт и не являются журналом запросов. Браузерные переходы при size=20 и трёх записях не проверены."
+
+dto_frontend_gaps:
+  compatible: "types/Booking.ts уже отражает optional/nullable поля и все четыре BookingStatus; структурного расхождения с generated DTO не найдено."
+  gaps:
+    - "BookingQueryState отделён от BookingStatus; последний нельзя использовать как тип фильтра."
+    - "GET проверяет массив через существующий nullable-aware parseBookingResponse и возвращает отдельное сообщение ошибки загрузки. Календарная корректность строк проверяется при отображении."
+    - "Java Long шире Number safe integer: непредставимые точно id должны приводить к ошибке ответа, а не округлению."
+    - "DTO недостаточно для имени владельца/бронирующего; не делать дополнительные запросы на каждую строку."
+
+proposed_ui:
+  architecture: "Реализованы локальный React state и fetch с AbortSignal на существующих зависимостях. Ключ proposed_ui сохранён для трассировки исходного предложения."
+  placement: "Отдельная именованная секция в App рядом с каталогом; поиск каталога не определяет загрузку бронирований."
+  mode:
+    control: "Native select с label 'Раздел бронирований', без сложного tab widget."
+    values: { own: "Мои бронирования", owner: "Заявки на мои вещи" }
+    default: own
+    loading: "Загружать только активный раздел; оба используют один lifecycle без кеша между пользователями."
+  filter:
+    control: "Native select с label 'Фильтр бронирований'."
+    default: ALL
+    labels: { ALL: "Все", CURRENT: "Текущие", PAST: "Завершившиеся по времени", FUTURE: "Будущие", WAITING: "Ожидают решения", REJECTED: "Отклонённые" }
+    behavior: "Отправлять только подтверждённые uppercase state; не фильтровать текущую страницу на клиенте."
+  rows:
+    presentation: "Семантический список с подписанными полями; порядок ответа сохранять."
+    fields:
+      - "Вещь: item.name.trim(), иначе 'Вещь #id' при наличии item.id, иначе 'Вещь не указана'."
+      - "Начало и окончание отдельно: локальные компоненты date-time без UTC-конвертации; отсутствующее/неразбираемое значение — 'Не указано'."
+      - "Статус: WAITING — 'Ожидает решения', APPROVED — 'Одобрено', REJECTED — 'Отклонено', CANCELED — 'Отменено'; null/отсутствие — 'Не указан'. Не подставлять WAITING по умолчанию."
+      - "Бронирующий: 'Пользователь #booker.id' при наличии, иначе 'Не указан'; выбранный пользователь задаёт контекст роли (бронирующий или владелец), не поле owner в DTO."
+      - "Номер бронирования при наличии id. Имена/email участников не обещать."
+    keys: "Не требовать обязательного id ради React key; использовать ключ текущего request generation + индекс при отсутствующих/повторных id, без мутаций строк."
+  pagination:
+    size: 20
+    initial_from: 0
+    controls: ["Назад", "Далее", "Обновить"]
+    previous: "max(0,from-size); disabled при from=0 или loading."
+    next: "from+size; доступно только после success с length=size и без int32 overflow; не выдавать hasNext за backend-факт."
+    terminal: "length<size отключает Далее; [] на from>0 показывает 'На этой странице бронирований нет', Назад остаётся доступна. Без автоматического возврата или бесконечных повторов."
+    presentation: "Не показывать общее число страниц. Каждая загрузка заменяет список, не append."
+  accessibility:
+    - "Заголовок секции, связанный label каждого select, native buttons и видимый focus; всё доступно с клавиатуры."
+    - "aria-busy на области результатов; loading/empty/success через role=status или aria-live=polite, ошибка через role=alert."
+    - "Статус обозначать текстом, не только цветом; не перемещать focus автоматически при завершении fetch."
+
+proposed_runtime_validation:
+  response:
+    - "Проверять response.ok до JSON; non-2xx обрабатывать по HTTP status без зависимости от error body."
+    - "JSON должен быть массивом; каждый элемент — non-null object, не массив; {} допустим. Невалидный элемент отклоняет весь ответ, без молчаливого удаления строк."
+    - "Все известные поля могут отсутствовать/null; присутствующие ненулевые id должны быть Number.isSafeInteger, даты/name — string, status — один из четырёх BookingStatus."
+    - "booker/item при ненулевом значении — объекты с проверкой своих optional nullable полей. Дополнительные поля игнорировать."
+    - "Неразбираемый JSON, неверная структура/тип или неизвестный статус — error списка с retry, не empty."
+  dates: "String shape не доказывает календарную корректность. Перед форматированием безопасно проверить ISO local date-time и календарные компоненты (включая секунды/дробь); неверную строку показывать placeholder без падения. Не применять минутный input parser формы к response и не использовать toISOString()."
+  trust: "Backend определяет принадлежность и фильтры; nullable поля не использовать как доказательство авторизации или основание скрыть строку."
+
+proposed_lifecycle:
+  identity: "selectedUserId + mode + state + from + size + refresh generation; request generation уникален даже при возврате A -> B -> A."
+  states:
+    idle: "Нет выбранного пользователя: список и error очищены, loading=false, GET не отправляется; текст 'Выберите пользователя для просмотра бронирований', controls disabled."
+    loading: "Актуальный GET выполняется; предыдущие строки/error очищены, индикатор видим."
+    success: "Валидный непустой массив актуального запроса."
+    empty: "Валидный [] актуального запроса; текст учитывает фильтр и from, не утверждает отсутствие всех бронирований."
+    error: "Актуальная HTTP/network/JSON/schema ошибка: список очищен, loading=false; текст и 'Повторить загрузку'. 404 — 'Пользователь не найден', 400 — ошибка параметров, прочие — общая ошибка с HTTP status при наличии."
+  initial_load: "В App есть переключение 'Поиск вещей' / 'Бронирования', default search. GET начинается при открытом просмотре и выбранном пользователе, без debounce и независимо от поисковой строки. Уход в поиск отменяет GET и убирает результаты; настройки сохраняются до смены пользователя. Возврат в просмотр запускает свежий GET."
+  user_change: "Синхронно инвалидировать generation, отменить старый GET, очистить строки/error; mode=own,state=ALL,from=0. При null перейти в idle, иначе начать новый GET. Смена/сброс через retry selector использует тот же сброс."
+  mode_change: "Инвалидировать/abort предыдущий запрос, очистить данные, state=ALL,from=0 и загрузить выбранный endpoint."
+  filter_change: "Инвалидировать/abort, очистить данные, from=0, mode сохранить, загрузить новый state."
+  page_change: "Инвалидировать/abort, очистить данные, сохранить mode/state, загрузить новый offset."
+  retry: "Новая generation, тот же user/mode/state/from/size; отмена предыдущего ожидания. Без автоматических retries."
+  refresh: "Обновить сохраняет mode/state, сбрасывает from=0 и запускает GET; доступно при выбранном пользователе вне loading."
+  cancellation:
+    mechanism: AbortController
+    invalidation: "При смене identity, refresh/retry и unmount сначала инвалидировать цикл и abort прежний controller; cleanup эффекта делает то же."
+    guard: "Каждый success/error/finally перед любым setState проверяет актуальность generation, identity, mounted и !signal.aborted; включая завершение response.json()."
+    stale: "Даже если mock/transport игнорирует abort, поздние resolve/reject/finally не меняют строки, error, loading или controls нового запроса."
+    abort_error: "Ожидаемая отмена cleanup не показывается как пользовательская ошибка."
+    rendering: "Данные привязаны к identity; после выбора другого пользователя старые строки не должны появляться даже до cleanup эффекта."
+
+proposed_creation_refresh:
+  trigger: "Callback onSuccess(userId) вызывается только после актуального успешного POST и runtime-валидного BookingResponse; идентичность операции проверяет requestCycle в BookingDialog."
+  behavior: "Если userId совпадает с текущим и операция ещё актуальна, один раз обновить список: сохранить mode/state, from=0, инвалидировать текущий GET и refetch при открытом просмотре. Если открыт поиск, GET отложен до открытия просмотра. Форма сохраняет собственный success."
+  constraints:
+    - "Не переключать раздел/фильтр автоматически; созданная WAITING может не попасть в текущий state или owner endpoint."
+    - "Не добавлять response POST оптимистически: он nullable, список сортируется и фильтруется сервером."
+    - "Ошибка refresh относится только к списку и не отменяет успех создания, не вызывает повторный POST."
+    - "Ошибка/abort/unknown outcome POST и поздний success после смены пользователя не запускают success-refresh. Для проверки исхода доступно ручное Обновить без повторной записи."
+    - "Закрытие успешной формы не должно повторно запускать refresh; дальнейшая смена пользователя отменяет его GET."
+
+acceptance_criteria:
+  - id: FE-BLIST-001
+    given: "Пользователь не выбран"
+    when: "Секция отображается"
+    then: "idle, нет GET, нет чужих строк; controls disabled."
+    status: confirmed
+    evidence: "BookingList.test.tsx: отсутствие GET без пользователя и в скрытом разделе; статически BookingList.tsx; пользователь подтвердил шаг 1 ручного чек-листа."
+  - id: FE-BLIST-002
+    given: "Пользователь выбран"
+    when: "Открыт просмотр бронирований"
+    then: "GET /bookings?state=ALL&from=0&size=20 с выбранным X-Sharer-User-Id, независимо от поисковой строки."
+    status: confirmed
+    evidence: "BookingList.test.tsx проверяет URL/header; App.tsx отделяет список от поиска; HTTP GET /bookings для userId=1 и ручной шаг 2 подтверждены."
+  - id: FE-BLIST-003
+    given: "Выбран owner раздел"
+    when: "Загрузка"
+    then: "GET /bookings/owner с тем же набором параметров; список не смешивается с own."
+    status: confirmed
+    evidence: "BookingList.test.tsx проверяет переключение endpoint; HTTP обоих списков и ручные шаги 3, 4, 6 подтверждены для userId=1/3."
+  - id: FE-BLIST-004
+    given: "Изменён фильтр или пользователь"
+    when: "Начат новый цикл"
+    then: "offset сброшен; поздние success/error/finally старого запроса не влияют на UI."
+    status: confirmed
+    evidence: "BookingList.test.tsx и App.test.tsx: reset, abort, controlled promises A -> B -> A, поздний JSON/success/error/finally; ручные шаги 6, 7 подтверждают наблюдаемое поведение на замедленной сети."
+    limitation: "Все возможные порядки завершения запросов не воспроизводились в браузере; их контролируемые варианты подтверждены mocked fetch."
+  - id: FE-BLIST-005
+    given: "Полная страница size=20"
+    when: "Далее"
+    then: "from=20, затем 40; Назад возвращает 20. Нет page-number преобразования и total pages."
+    status: confirmed
+    evidence: "BookingList.test.tsx для own/owner проверяет переход 0 -> 20, пустую страницу и возврат; from+20, включая 40, подтверждён статически BookingList.tsx. bookingApi.test.ts проверяет некратный offset. Точная backend offset-пагинация подтверждена пользователем по прежнему HTTP-прогону."
+    limitation: "Браузерный переход на следующую страницу не подтверждён: 3 записи при size=20. Ручной шаг 10 подтверждает только disabled-кнопки и Обновить на первой странице."
+  - id: FE-BLIST-006
+    given: "Nullable BookingResponse"
+    when: "Отрисовка"
+    then: "Нет падений, безопасные placeholders; CANCELED отображается, но APPROVED/CANCELED не предлагаются как фильтры."
+    status: confirmed
+    evidence: "BookingList.test.tsx: nullable, placeholders, APPROVED/CANCELED и локальные даты; bookingApi.test.ts: runtime validation. FILTERS статически содержит ровно шесть query states; фактический DTO совместим с TypeScript по HTTP-проверке."
+    limitation: "Реальные записи содержат WAITING и заполненные поля. Nullable и остальные статусы проверены на mock-ответах, а не на реальных данных; ручной шаг 5 подтверждает только имеющиеся карточки."
+  - id: FE-BLIST-007
+    given: "Подтверждённый актуальный POST success"
+    when: "Событие получено App"
+    then: "Один refetch с from=0; сбой GET не отменяет POST success."
+    status: confirmed
+    evidence: "App.test.tsx: один GET после POST success с from=0 и сохранением фильтра; BookingList.test.tsx: refresh с сохранением раздела/фильтра. Изоляция ошибки GET от POST success подтверждена статически отдельными состояниями BookingResults и BookingDialog."
+    limitation: "В ручном read-only прогоне POST не выполнялся. Комбинация POST success -> GET failure не имеет отдельного найденного автотеста и не подтверждена на реальных данных."
+  - id: FE-BLIST-008
+    given: "HTTP/network/schema failure"
+    when: "Запрос актуален"
+    then: "error с retry; [] отдельно означает empty, отмена не отображается как failure."
+    status: confirmed
+    evidence: "bookingApi.test.ts: HTTP 400/404/500, network, JSON/schema; BookingList.test.tsx: error/retry и игнорирование отменённых циклов; ручные шаги 7–9: loading, empty, Offline/error и retry."
+    limitation: "HTTP 400/404/500 и повреждённый ответ списка не проверены через браузер на реальных данных; retry с ненулевым offset подтверждён только автотестом."
+  - id: FE-BLIST-009
+    given: "Клавиатура или screen reader"
+    when: "Навигация по секции"
+    then: "Все controls подписаны, состояния озвучиваются, статус не зависит от цвета."
+    status: partially_confirmed
+    evidence: "Пользователь подтвердил ручной шаг 12: клавиатура и адаптивность. Labels, native controls, aria-busy, role=status/alert и текстовые статусы подтверждены статически в BookingList.tsx/App.tsx; focus-visible — в App.css."
+    limitation: "Фактическая озвучка screen reader не входила в чек-лист и не подтверждена. Статическая ARIA-разметка не заменяет такой прогон."
+
+test_scenarios:
+  stack: "Существующие Vitest, React Testing Library, jsdom; mocked fetch, без backend и записей в БД. Проверки реализованы в BookingList.test.tsx, bookingApi.test.ts и App.test.tsx."
+  api:
+    - "Оба URL, method GET, header выбранного пользователя, state/from/size и переданный AbortSignal; отсутствие body."
+    - "from=1,size=2 остаётся offset=1; API helper не пересчитывает в страницу."
+    - "Массив с полными данными, [], [{}], null/omitted properties и вложенные объекты с null/omitted id/name."
+    - "Все четыре response statuses; scalar/null/envelope вместо массива, null element, неверные типы, unsafe id, неизвестный status, malformed JSON приводят к error."
+    - "400/404/500 с JSON и не-JSON error body; network rejection без HTTP status."
+  component:
+    - "Нет пользователя/сброс selector — ни одного GET списка; явный выбор запускает own ALL from=0 без search и таймера."
+    - "Переключение mode/state сбрасывает offset и очищает старые данные, доступны ровно шесть query states."
+    - "Порядок ответа сохранён; nullable данные, отсутствующие/повторные id и невалидная строка даты не ломают рендер; даты без timezone shift."
+    - "Страницы 0/20/40 и Назад; partial/empty отключают Далее, empty на from>0 сохраняет Назад; полная последняя страница допускает один пустой переход."
+    - "Loading/success/empty/error и retry; retry сохраняет offset, Обновить сбрасывает его."
+    - "Controlled promises: A -> B и A -> B -> A; старый success, error и finally до/после завершения нового GET, в том числе задержанный response.json(), полностью игнорируются даже при игнорировании abort."
+    - "AbortSignal.aborted при смене user/mode/filter/page, refresh/retry и unmount; поздняя отмена не снимает новый loading."
+    - "Успешный POST даёт один refresh с текущим state/mode и from=0; nullable POST success допустим; отсутствие записи в фильтре не считается ошибкой."
+    - "POST failure/unknown outcome/устаревший success не вызывают refresh; GET failure после POST success не повторяет POST и не меняет сообщение успеха формы."
+    - "Keyboard доступ, labels, native disabled, aria-busy/status/alert; поиск и существующее создание сохраняют поведение."
+  timing: "Для гонок использовать controlled promises и act. Fake timers нужны только при совместной проверке 400 ms debounce каталога; фильтры списка не требуют debounce."
+
+verification_results:
+  recorded_on: "2026-11-29"
+  overall: verified_with_limitations
+  provenance: "Результаты предыдущих прогонов из текущей беседы и явного подтверждения пользователя. При этой синхронизации приложение, автоматические тесты и HTTP повторно не запускались; выполняются только валидация YAML и diff-check."
+  acceptance_summary:
+    total: 9
+    confirmed: 8
+    partially_confirmed: 1
+    unconfirmed: 0
+    interpretation: "confirmed означает наличие указанного доказательства, включая автоматические тесты или статический анализ, и не означает полный браузерный прогон критерия. FE-BLIST-009 подтверждён частично из-за отсутствия проверки screen reader."
+  automated:
+    source: "Ранее полученные результаты, подтверждённые пользователем; файлы тестов повторно изучены без запуска."
+    vitest: { result: passed, passed: 66, total: 66 }
+    eslint: passed
+    production_build: passed
+    scope: "Vitest использует mocked fetch; эти результаты сами по себе не доказывают работу реальных HTTP/БД или браузера. Конкретное покрытие критериев указано выше, статические выводы выделены отдельно."
+  http_integration:
+    source: "Прежние GET-проверки в беседе; точная offset-пагинация дополнительно подтверждена пользователем без подробного протокола."
+    result: passed
+    chain: "Vite proxy -> Gateway -> Server -> PostgreSQL"
+    endpoints: ["GET /bookings", "GET /bookings/owner"]
+    confirmed:
+      - "Оба endpoint, шесть state и точная offset-пагинация обоих endpoint. HTTP offset-проверка не равнозначна переходам UI при size=20."
+      - "Совместимость фактических DTO с TypeScript-моделями; это не доказывает присутствие всех nullable/status вариантов в реальных данных."
+    observed_data:
+      users: { own_nonempty: 1, owner_nonempty: 3 }
+      booking_ids: [2, 1, 3]
+      statuses: [WAITING]
+      nonempty_filters: [ALL, PAST, WAITING]
+      empty_filters: [CURRENT, FUTURE, REJECTED]
+      count_per_nonempty_list: 3
+      inverse_lists: "userId=1 owner и userId=3 own пусты для всех шести state."
+      ordering: "start DESC; у №1 и №3 одинаковый start, их взаимный порядок менялся между ответами."
+      time_scope: "Снимок на момент прежней проверки; временные фильтры зависят от времени сервера."
+  manual_browser:
+    source: "Пользователь сообщил, что все доступные сценарии подготовленного в беседе 12-шагового чек-листа успешно пройдены. Агент не выполнял этот браузерный прогон."
+    url: "http://localhost:5173"
+    result: passed_for_available_scenarios
+    confirmed:
+      - "Без пользователя: подсказка, disabled controls, отсутствие GET списка."
+      - "userId=1 own и userId=3 owner: три записи; противоположные разделы пусты; все шесть фильтров."
+      - "Название вещи, WAITING, локальные интервалы и номера записей; смена пользователя очищает старые данные и сбрасывает контекст."
+      - "Быстрые переключения пользователей/разделов/фильтров на замедленной сети; наблюдаемый UI соответствует последнему выбору."
+      - "Loading, empty, Offline/network error и retry через DevTools; ручное Обновить и disabled-пагинация при трёх записях."
+      - "Возврат к поиску без создания бронирования, клавиатурная навигация и адаптивность."
+    not_confirmed:
+      - "Переходы Далее/Назад между страницами size=20, полная последняя страница, пустая следующая страница и retry с ненулевым offset."
+      - "Непустые CURRENT/FUTURE/REJECTED, статусы APPROVED/REJECTED/CANCELED, nullable placeholders и невалидные даты на реальных данных."
+      - "HTTP 400/404/500, повреждённый JSON/schema в браузере; Offline подтверждает только сетевую ошибку."
+      - "Обновление списка после POST success и изоляция сбоя GET после него: read-only чек-лист запрещал создание."
+      - "Полный контролируемый перебор порядков поздних ответов и фактическая озвучка screen reader."
+  prior_diff_check:
+    result: passed
+    source: "Подтверждение пользователя о предыдущем git diff --check; присутствовали только предупреждения LF/CRLF. Текущая синхронизация проверяется отдельно."
+
+unknown:
+  - id: FE-BLIST-OQ-001
+    question: "Согласованы ли оба раздела и все шесть backend-фильтров для первой UI-итерации?"
+    minimal_proposal: "Оба раздела с одинаковыми шестью фильтрами, default own/ALL."
+  - id: FE-BLIST-OQ-002
+    question: "Достаточны ли ID участников и placeholder вместо имени владельца?"
+    minimal_proposal: "Показывать только имеющийся booker.id и роль выбранного пользователя, без обогащающих запросов."
+  - id: FE-BLIST-OQ-003
+    question: "Какова требуемая timezone и точность отображения LocalDateTime?"
+    minimal_proposal: "Показывать полученные локальные компоненты до секунд без преобразования зоны; timezone backend не обещать."
+  - id: FE-BLIST-OQ-004
+    question: "Нужно ли автоматически обновлять временные фильтры и изменения от других пользователей?"
+    minimal_proposal: "Без polling/WebSocket/автообновления по времени; начальная загрузка, действия пользователя и подтверждённый POST success, плюс ручное Обновить."
+  - id: FE-BLIST-OQ-005
+    question: "Нужно ли после POST переключаться на own/ALL ради видимости новой записи?"
+    minimal_proposal: "Сохранять контекст, обновлять только активный список; новая запись не гарантирована на первой странице."
+  - id: FE-BLIST-OQ-006
+    question: "Приемлемы ли неизвестный total, пустой следующий переход и нестабильность offset при равных start/изменении данных?"
+    minimal_proposal: "Назад/Далее с length-based эвристикой; ограничения описать без изменения backend и без обещания полного стабильного обхода."

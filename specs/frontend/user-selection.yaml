@@ -1,0 +1,317 @@
+application: frontend
+feature: dev_user_selection
+status: implemented
+implementation_status: implemented
+
+purpose:
+  summary: "Предоставить в pet-проекте явный dev-only выбор пользователя, от имени которого frontend выполняет поиск и создаёт бронирования."
+  goals:
+    - "Заменить жёстко заданный USER_ID=3 на ID выбранного пользователя."
+    - "Сделать локальную разработку и демонстрацию сценариев разных пользователей удобной без Spring Security и JWT."
+  boundaries:
+    in_scope:
+      - "Загрузка доступных пользователей через gateway."
+      - "Отображение списка и выбор одного активного пользователя."
+      - "Передача выбранного ID в X-Sharer-User-Id при поиске вещей."
+      - "Передача выбранного ID в X-Sharer-User-Id при создании бронирования."
+      - "Согласование жизненного цикла выбора пользователя с поиском каталога и BookingDialog."
+    out_of_scope:
+      - "Регистрация, редактирование и удаление пользователей из frontend."
+      - "Spring Security, JWT, сессии, роли, права доступа и защита backend endpoints."
+      - "Production-аутентификация и подтверждение личности пользователя."
+  security_notice: "Выбор записи в UI только подставляет X-Sharer-User-Id и не является аутентификацией или механизмом безопасности; клиент может отправить произвольный ID."
+
+source_evidence:
+  system_spec: specs/system.yaml
+  catalog_spec: specs/frontend/catalog.yaml
+  user_contract: specs/openapi/users.yaml
+  gateway:
+    - gateway/src/main/java/ru/practicum/shareit/user/UserController.java
+    - gateway/src/main/java/ru/practicum/shareit/user/UserClient.java
+    - gateway/src/test/java/ru/practicum/shareit/user/UserControllerTest.java
+    - gateway/src/test/java/ru/practicum/shareit/user/UserClientTest.java
+  server:
+    - server/src/main/java/ru/practicum/shareit/user/UserController.java
+    - server/src/main/java/ru/practicum/shareit/user/UserServiceImpl.java
+    - server/src/main/java/ru/practicum/shareit/user/UserMapper.java
+  frontend:
+    - frontend/src/App.tsx
+    - frontend/src/App.test.tsx
+    - frontend/src/api/itemApi.ts
+    - frontend/src/api/userApi.ts
+    - frontend/src/components/UserSelector.tsx
+    - frontend/src/types/User.ts
+    - frontend/vite.config.ts
+
+confirmed_current_state:
+  gateway_user_routes:
+    get_all:
+      method: GET
+      path: /users
+      available_through_gateway: true
+      gateway_target: "GET http://localhost:9090/users"
+      requires_user_header: false
+    get_by_id:
+      method: GET
+      path: /users/{userId}
+      available_through_gateway: true
+      gateway_target: "GET http://localhost:9090/users/{userId}"
+      requires_user_header: false
+      used_by_this_feature: false
+  frontend:
+    user_selection_implemented: true
+    search_user_header: "X-Sharer-User-Id формируется из selectedUserId, явно выбранного в dev-only control."
+    booking_user_header: "POST /bookings получает X-Sharer-User-Id из того же selectedUserId; смена пользователя закрывает и инвалидирует форму по booking-creation.yaml."
+    development_proxy:
+      proxied_prefixes: [/items, /users, /bookings]
+      users_prefix_proxied: true
+      consequence: "Относительные запросы /users, /items и /bookings из Vite dev server маршрутизируются в gateway:8080."
+  user_order: "GET /users использует UserRepository.findAll() без явно заданной сортировки; порядок ответа не гарантирован."
+
+dependencies:
+  catalog:
+    specification: specs/frontend/catalog.yaml
+    reused_behavior:
+      - "GET /items/search, параметры text/from/size и форма Item[] определяются catalog.yaml."
+      - "Нормализация строки, debounce 400 мс, отмена запросов и защита от устаревших результатов определяются catalog.yaml."
+      - "Состояния результатов поиска и ItemCard определяются catalog.yaml."
+    implemented_changes:
+      - "Заменить фиксированное значение X-Sharer-User-Id: 3 на ID активного пользователя."
+      - "Включить selectedUserId в идентичность поискового цикла наравне с нормализованной строкой."
+      - "Не запускать поиск без активного пользователя."
+  development_routing:
+    prerequisite: "До реализации загрузки пользователей Vite proxy должен маршрутизировать /users на http://localhost:8080 либо frontend должен получить иной согласованный gateway base URL."
+    current_status: implemented
+    change_in_this_task: "Добавлен Vite proxy /users на http://localhost:8080; существующий /items сохранён."
+
+user_api:
+  list_users:
+    method: GET
+    path: /users
+    target: gateway
+    request_headers: "X-Sharer-User-Id не требуется."
+    success_http_status: 200
+    response:
+      type: array
+      items: UserResponse
+  get_user_by_id:
+    method: GET
+    path: /users/{userId}
+    target: gateway
+    availability: confirmed
+    usage: "Не требуется для первоначального списка или выбора; список GET /users уже содержит отображаемые поля."
+  user_response:
+    source: "specs/openapi/users.yaml#/components/schemas/UserResponse"
+    fields:
+      id: { json_type: number, backend_type: Long, nullable: true }
+      name: { json_type: string, nullable: true }
+      email: { json_type: string, nullable: true }
+    observed_server_mapping: "UserMapper заполняет id, name и email из сохранённой entity."
+    contract_note: "Frontend не должен считать поля non-null только из-за ограничений текущей таблицы: OpenAPI разрешает null для каждого поля."
+
+initialization_flow:
+  trigger: "Первое монтирование интерфейса."
+  steps:
+    - "Установить users_state=loading, очистить ошибку загрузки и выполнить один GET /users."
+    - "На размонтировании отменить незавершённый запрос через AbortController."
+    - "При HTTP status вне 2xx перейти в users_state=error и показать ошибку с HTTP status."
+    - "При сетевой ошибке перейти в users_state=error; AbortError от cleanup пользователю не показывать."
+    - "Перед применением ответа проверить, что это JSON-массив и каждый элемент является объектом с пригодным для выбора id."
+    - "Если валидный массив пуст, перейти в users_state=empty."
+    - "Если валидный массив непуст, сохранить пользователей и перейти в users_state=ready без автоматического выбора."
+  retry: "В состоянии error доступно повторение GET /users; повторный запрос снова устанавливает users_state=loading и очищает прежнюю ошибку."
+
+response_validation:
+  valid_collection: "Верхний уровень JSON является массивом."
+  selectable_id: "id имеет тип number и Number.isSafeInteger(id) возвращает true."
+  nullable_display_fields: "name и email могут быть string или null."
+  invalid_response:
+    examples:
+      - "Ответ не является JSON-массивом."
+      - "JSON не может быть разобран."
+      - "Хотя бы один элемент не является объектом."
+      - "Хотя бы у одного элемента отсутствует пригодный для выбора id."
+      - "name или email имеют тип, отличный от string или null."
+    behavior: "Не применять частичный список, очистить users и selectedUserId, перейти в users_state=error и показать сообщение о некорректном ответе."
+  limitation: "OpenAPI использует int64, а минимальная frontend-модель использует JavaScript number; ID вне safe integer range отклоняется как непригодный."
+
+state_model:
+  users_state:
+    loading:
+      condition: "GET /users выполняется."
+      ui: "Показать индикатор загрузки пользователей; выбор и поиск недоступны."
+    empty:
+      condition: "GET /users успешно вернул валидный пустой массив."
+      ui: "Показать сообщение об отсутствии пользователей; выбор и поиск недоступны."
+    error:
+      condition: "GET /users завершился HTTP/сетевой ошибкой либо вернул невалидный ответ."
+      ui: "Показать ошибку и действие повторной загрузки; выбор и поиск недоступны."
+    ready:
+      condition: "Получен валидный непустой список."
+      ui: "Показать доступных пользователей и элемент явного выбора."
+  selection_state:
+    unselected:
+      condition: "selectedUserId отсутствует."
+      ui: "Показать приглашение выбрать пользователя; поисковый ввод недоступен."
+      search_request: none
+      search_loading: false
+      items: []
+      search_error: null
+    selected:
+      condition: "selectedUserId совпадает с id пользователя из актуально загруженного списка."
+      ui: "Однозначно обозначить активного пользователя и разрешить поиск."
+      invariant: "Ровно один пользователь является активным."
+
+user_list_ui:
+  ordering: "Стабильно сортировать только для отображения: сначала по отображаемой подписи, затем по id; не полагаться на порядок backend."
+  display_label:
+    primary: "Непустой после trim name."
+    fallback_1: "Непустой после trim email, если name отсутствует или пуст."
+    fallback_2: "Пользователь #<id>, если нет пригодных name и email."
+    secondary: "Показывать email отдельно, когда он непустой и не был использован как primary."
+  selection_control: "Dev-only control с placeholder 'Выберите пользователя'; выбор значения устанавливает selectedUserId."
+
+search_integration:
+  request:
+    method: GET
+    path: /items/search
+    header:
+      name: X-Sharer-User-Id
+      value: "String(selectedUserId)"
+    precondition: "users_state=ready и selection_state=selected."
+  without_selection:
+    behavior: "Не создавать debounce и не отправлять GET /items/search независимо от введённой ранее строки."
+    ui: "loading=false, items=[], search error отсутствует; отображается приглашение выбрать пользователя."
+  user_change:
+    identity: "Поисковый цикл определяется парой normalizedSearch + selectedUserId, а не одной строкой."
+    immediate_state:
+      - "Отменить debounce и AbortController предыдущего поискового цикла."
+      - "Очистить items и ошибку поиска."
+      - "Для непустого normalizedSearch и нового выбранного пользователя установить loading=true; иначе loading=false."
+    next_request: "Для непустого normalizedSearch запустить новый цикл поиска по правилам debounce из catalog.yaml с ID нового пользователя."
+    stale_result_protection:
+      - "Результат, ошибка и finally старого цикла не изменяют items, error или loading."
+      - "Проверка актуальности учитывает и normalizedSearch, и selectedUserId, даже если поисковая строка не изменилась."
+      - "AbortError от отменённого запроса не отображается пользователю."
+    loading_completion: "loading=false устанавливает только актуальный цикл выбранного пользователя; завершение старого запроса не снимает loading нового."
+
+error_handling:
+  user_loading:
+    http: "Показать понятное сообщение с HTTP status."
+    network: "Показать сообщение Error; для неизвестного значения использовать общее сообщение об ошибке загрузки пользователей."
+    invalid_json_or_shape: "Показать сообщение о некорректном ответе и не разрешать выбор или поиск."
+    empty_array: "Это отдельное состояние empty, а не ошибка."
+  item_search: "Ошибки актуального поиска обрабатываются по catalog.yaml; смена пользователя не должна показывать ошибку отменённого или устаревшего запроса."
+
+open_decisions:
+  - id: FE-USER-OQ-001
+    topic: selected_user_storage
+    status: approved_and_implemented
+    minimal_option: "Хранить selectedUserId только в React state, без localStorage."
+    rationale: "Минимум состояния и отсутствие риска восстановить ID удалённого пользователя; persistence можно добавить отдельно после согласования."
+  - id: FE-USER-OQ-002
+    topic: default_selection
+    status: approved_and_implemented
+    minimal_option: "Не выбирать пользователя автоматически; требовать явный выбор."
+    rationale: "Исключает скрытое выполнение запросов от имени первого пользователя при негарантированном порядке GET /users."
+  - id: FE-USER-OQ-003
+    topic: reload_behavior
+    status: approved_and_implemented
+    minimal_option: "После перезагрузки заново загрузить GET /users и оставить выбор пустым."
+    rationale: "Следует из хранения только в React state и не требует проверки сохранённого ID."
+  - id: FE-USER-OQ-004
+    topic: production_authentication
+    status: confirmed_out_of_scope
+    minimal_option: "Оставить production-аутентификацию вне текущей реализации; dev selector не использовать как основу модели безопасности."
+    rationale: "Способ production-аутентификации не согласован и потребует отдельного системного и HTTP-контракта."
+
+acceptance_criteria:
+  - id: FE-USER-001
+    given: "Интерфейс монтируется."
+    when: "Начинается инициализация."
+    then: "Отправляется один GET /users через gateway без X-Sharer-User-Id, а UI показывает loading пользователей."
+  - id: FE-USER-002
+    given: "GET /users успешно вернул валидный непустой массив UserResponse."
+    when: "Ответ применяется."
+    then: "Отображаются все пользователи, users_state=ready, но active user отсутствует до явного выбора."
+  - id: FE-USER-003
+    given: "GET /users успешно вернул пустой массив."
+    when: "Ответ применяется."
+    then: "Показывается отсутствие пользователей; selector и поиск недоступны, GET /items/search не отправляется."
+  - id: FE-USER-004
+    given: "GET /users завершился HTTP/сетевой ошибкой либо вернул невалидный JSON или shape."
+    when: "Ошибка обрабатывается."
+    then: "Показывается error, частичные данные не применяются, выбор и поиск недоступны, доступен retry."
+  - id: FE-USER-005
+    given: "Список загружен, но пользователь не выбран."
+    when: "Поисковая строка пуста или содержит значение."
+    then: "GET /items/search не отправляется, search loading=false и UI просит выбрать пользователя."
+  - id: FE-USER-006
+    given: "Пользователь явно выбрал запись с id=42 и ввёл непустой запрос."
+    when: "По правилам catalog.yaml отправляется поиск."
+    then: "GET /items/search содержит X-Sharer-User-Id: 42 и остальные параметры из catalog.yaml."
+  - id: FE-USER-007
+    given: "Для непустой строки выполняется или ожидает debounce поиск пользователя A."
+    when: "Активным становится пользователь B."
+    then: "Цикл A отменяется, результаты и ошибка очищаются, loading остаётся true и создаётся новый цикл с ID пользователя B."
+  - id: FE-USER-008
+    given: "После выбора B старый запрос пользователя A завершается результатом, ошибкой или finally."
+    when: "Завершение обрабатывается."
+    then: "Старый цикл не меняет items, error или loading и не отображает AbortError."
+  - id: FE-USER-009
+    given: "После смены пользователя актуальный запрос B завершён."
+    when: "Его результат или ошибка применяется."
+    then: "Только цикл B обновляет UI и завершает loading."
+  - id: FE-USER-010
+    given: "GET /users содержит null или пустые name/email при пригодном id."
+    when: "Список отображается."
+    then: "Используется согласованный fallback label, пользователь остаётся доступен для выбора."
+  - id: FE-USER-011
+    given: "Страница перезагружена при хранении выбора только в React state."
+    when: "Список пользователей загружен повторно."
+    then: "Ранее выбранный ID не восстанавливается и требуется новый явный выбор."
+  - id: FE-USER-012
+    given: "Пользователь выбран через dev selector."
+    when: "Frontend отправляет X-Sharer-User-Id."
+    then: "Система не трактует это как доказательство личности или авторизацию."
+
+test_scenarios:
+  component:
+    - "Initial loading: GET /users вызван один раз, selector и поиск недоступны."
+    - "Ready: валидные пользователи отображены, автоматического выбора нет."
+    - "Nullable labels: проверены name, fallback email и fallback по id."
+    - "Empty: [] показывает отдельное сообщение и блокирует поиск."
+    - "HTTP, network, invalid JSON и invalid shape переводят загрузку в error; retry повторяет запрос."
+    - "Unmount отменяет загрузку пользователей и не показывает AbortError."
+    - "Без selectedUserId поиск не вызывает fetch /items/search."
+    - "После выбора поиск передаёт точный ID в X-Sharer-User-Id."
+    - "Смена пользователя при том же query отменяет старый запрос и запускает новый после catalog debounce."
+    - "Поздние success, error и finally старого пользователя не изменяют актуальный UI и loading."
+    - "Reload-модель проверяет отсутствие восстановления выбора при React-only state."
+  gateway_contract:
+    - "GET /users доступен в UserController gateway и UserClient отправляет GET server /users без X-Sharer-User-Id."
+    - "GET /users/{userId} доступен в UserController gateway и UserClient отправляет GET server /users/{userId} без X-Sharer-User-Id."
+  development_integration:
+    - "Vite proxy направляет /users в gateway:8080, а существующий proxy /items сохранён."
+
+assumptions:
+  - id: FE-USER-AS-001
+    status: confirmed_from_current_contract
+    statement: "GET /users возвращает JSON-массив объектов с полями id, name и email."
+  - id: FE-USER-AS-002
+    status: confirmed_from_current_code
+    statement: "Gateway публикует GET /users и GET /users/{userId}; оба не требуют X-Sharer-User-Id."
+  - id: FE-USER-AS-003
+    status: unconfirmed_product_decision
+    statement: "Формат control и тексты UI могут быть уточнены; функциональные состояния и безопасность выбора должны сохраниться."
+
+known_gaps:
+  - id: FE-USER-GAP-001
+    severity: resolved
+    description: "Vite proxy содержит /users и направляет запросы в gateway:8080."
+  - id: FE-USER-GAP-002
+    severity: resolved
+    description: "Frontend содержит user API/type/state/UI; itemApi получает выбранный ID аргументом."
+  - id: FE-USER-GAP-003
+    severity: resolved_for_dev
+    description: "catalog.yaml синхронизирован с dev-only выбором; production-аутентификация остаётся отдельным открытым вопросом."
