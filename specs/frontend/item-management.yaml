@@ -1,0 +1,869 @@
+application: frontend
+feature: item_management
+status: implemented
+implementation_status: implemented
+verification_status: verified_with_limitations
+
+purpose:
+  summary: "Управление вещами явно выбранного текущего dev-пользователя через gateway."
+  decision_status: "Реализация подтверждена чтением frontend; backend-выводы разделены на статические и исторические HTTP-доказательства. Предыдущие автоматические результаты предоставлены пользователем; ручной PASS общий, без индивидуального протокола. Текущая синхронизация не повторяет тесты/HTTP."
+  scope:
+    in:
+      - "Раздел «Мои вещи»: список владельца, серверная offset-пагинация и ручное обновление."
+      - "Создание вещи с названием, описанием и доступностью; редактирование этих трёх полей одной формой."
+      - "Отображение названия, описания и текущей доступности, синхронизация с backend после записи."
+      - "Состояния UI, ошибки, неопределённый исход записи, смена пользователя, accessibility."
+    out:
+      - "Изменение Java, OpenAPI, существующих SDD, зависимостей, схемы и данных БД."
+      - "Удаление вещей, хотя DELETE подтверждён кодом; массовые операции и отдельный быстрый toggle доступности."
+      - "Создание по ItemRequest, ввод/изменение requestId, управление комментариями и деталями бронирований."
+      - "Повторная реализация booking approval, изменение поиска и сценариев бронирования."
+      - "Production-аутентификация, Router, Redux, query/UI-библиотеки, optimistic update, polling, WebSocket."
+
+dependencies:
+  system: specs/system.yaml
+  domain: specs/domains/items.yaml
+  openapi: specs/openapi/items.yaml
+  catalog: specs/frontend/catalog.yaml
+  user_selection: specs/frontend/user-selection.yaml
+  booking_creation: specs/frontend/booking-creation.yaml
+  booking_list: specs/frontend/booking-list.yaml
+  booking_approval: specs/frontend/booking-approval.yaml
+  compatibility: "Новая итерация расширяет навигацию; прежние исключения управления вещами из scope каталога не запрещают отдельный раздел. booking approval остаётся implemented, verified_with_limitations."
+
+source_evidence:
+  gateway:
+    controller: "gateway/src/main/java/ru/practicum/shareit/item/ItemController.java: create, update, getItemsByOwnerId, delete"
+    client: gateway/src/main/java/ru/practicum/shareit/item/ItemClient.java
+    forwarding: gateway/src/main/java/ru/practicum/shareit/client/BaseClient.java
+    errors: "gateway/src/main/java/ru/practicum/shareit/exception/ErrorHandler.java; ErrorResponse.java"
+  server:
+    controller: server/src/main/java/ru/practicum/shareit/item/ItemController.java
+    service: "server/src/main/java/ru/practicum/shareit/item/ItemService.java; ItemServiceImpl.java: create, update, getItemsByOwnerId"
+    repository: server/src/main/java/ru/practicum/shareit/item/ItemRepository.java
+    entity: server/src/main/java/ru/practicum/shareit/item/model/Item.java
+    mapper: server/src/main/java/ru/practicum/shareit/item/ItemMapper.java
+    related: [server/src/main/java/ru/practicum/shareit/item/CommentRepository.java, server/src/main/java/ru/practicum/shareit/item/CommentMapper.java, server/src/main/java/ru/practicum/shareit/request/ItemRequestRepository.java, server/src/main/java/ru/practicum/shareit/user/UserRepository.java]
+    bookings: [server/src/main/java/ru/practicum/shareit/booking/BookingServiceImpl.java, server/src/main/java/ru/practicum/shareit/booking/BookingRepository.java, server/src/main/java/ru/practicum/shareit/booking/OffsetBasedPageRequest.java]
+    errors: server/src/main/java/ru/practicum/shareit/exception/CustomExceptionHandler.java
+    database_constraints: server/src/main/resources/schema.sql
+  generated:
+    directory: api-contract/build/generated/openapi-items/src/main/java/ru/practicum/shareit/generated/item/dto
+    inspected: [CreateItemRequest, UpdateItemRequest, ItemResponse, ItemBookingResponse, CommentResponse, CreateCommentRequest]
+    policy: "Прочитан существующий output; генерация не запускалась. DTO — shared Java records с Lombok builder/Jacksonized; handwritten item HTTP DTO в src/main/java нет."
+  backend_tests_read_only:
+    files:
+      - gateway/src/test/java/ru/practicum/shareit/item/ItemControllerTest.java
+      - gateway/src/test/java/ru/practicum/shareit/item/ItemClientTest.java
+      - gateway/src/test/java/ru/practicum/shareit/item/dto/GeneratedItemRecordsTest.java
+      - server/src/test/java/ru/practicum/shareit/item/ItemServiceTest.java
+      - server/src/test/java/ru/practicum/shareit/item/ItemServiceQueryTest.java
+    interpretation: "Исходники тестов служат дополнительным свидетельством намерений, не результатом прогона."
+  frontend:
+    - frontend/src/App.tsx
+    - frontend/src/ItemManagementApp.test.tsx
+    - frontend/src/components/ItemManagement.tsx
+    - frontend/src/components/ItemManagement.test.tsx
+    - frontend/src/components/ItemForm.tsx
+    - frontend/src/components/ItemForm.test.tsx
+    - frontend/src/api/itemApi.test.ts
+    - frontend/src/App.test.tsx
+    - frontend/src/components/ItemCard.tsx
+    - frontend/src/components/ItemCard.test.tsx
+    - frontend/src/components/UserSelector.tsx
+    - frontend/src/components/BookingDialog.tsx
+    - frontend/src/components/BookingList.tsx
+    - frontend/src/components/BookingList.test.tsx
+    - frontend/src/components/BookingApproval.test.tsx
+    - frontend/src/api/itemApi.ts
+    - frontend/src/api/userApi.ts
+    - frontend/src/api/bookingApi.ts
+    - frontend/src/api/bookingApi.test.ts
+    - frontend/src/types/Item.ts
+    - frontend/src/types/User.ts
+    - frontend/src/App.css
+    - frontend/src/index.css
+    - frontend/vite.config.ts
+  configuration: [build.gradle, gateway/build.gradle, server/build.gradle, api-contract/build.gradle, gradle/wrapper/gradle-wrapper.properties, frontend/package.json]
+
+confirmed_current_state:
+  baseline: "Java 21; Spring Boot 3.5.6; Gradle Wrapper 8.14.6; OpenAPI Generator 7.27.0. AGENTS.md с Gradle 8.5 устарел относительно wrapper."
+  frontend_versions: "package.json: React ^19.3.1, TypeScript ~6.0.3, Vite ^8.3.6, Vitest ^5.1.1; Testing Library и jsdom уже есть. Это ограничения package.json, не версии запущенного приложения."
+  navigation: "App хранит view='search'|'bookings'|'items', selectedUserId и состояние поиска; Router отсутствует. ItemManagement монтируется только в items, готовность selector передаётся через userId; sibling keys имеют префиксы bookings:/items:."
+  item_api: "searchItems сохраняет прежний контракт без runtime validation. getOwnerItems/createItem/updateItem проверяют используемые nullable поля OwnerItemResponse; Item каталога остаётся строгим. API фильтрует payload, отвергает PATCH {}, неожиданный status и несовпадающий ненулевой id PATCH."
+  cards: "ItemCard предназначен для каталога и содержит действие «Забронировать»; ownerId в ответе ItemResponse нет."
+  patterns: "React state/ref/effect, Fetch API, AbortController и guards актуальности; controlled BookingDialog, отдельные состояния списка и операций в BookingList."
+  routing: "Vite уже проксирует /items, /users, /bookings в gateway:8080; новый proxy не нужен."
+  security: "Dev selector подставляет X-Sharer-User-Id и не является аутентификацией; UI не заменяет проверку владельца backend."
+
+confirmed_backend:
+  common:
+    target: gateway
+    transport: "Относительные URL браузера -> gateway -> ItemClient/BaseClient -> server."
+    headers:
+      X-Sharer-User-Id: "Обязательный Long для GET /items, POST /items и PATCH /items/{itemId}; @Positive отсутствует."
+      Content-Type: "application/json для POST/PATCH с body."
+      Accept: "application/json рекомендуется; BaseClient задаёт Accept и Content-Type на внутреннем HTTP hop."
+    ids: "itemId — обязательный Long path parameter PATCH; ID в body не выбирает обновляемую вещь."
+    success: "Все три операции возвращают HTTP 200; POST не возвращает 201."
+    validation: "Gateway применяет @Valid к generated request records; server @RequestBody без @Valid. Frontend обращается только в gateway."
+  owner_list:
+    method: GET
+    path: /items
+    body: none
+    query:
+      from: { required: false, default: 0, minimum: 0, type: int32, meaning: absolute_offset }
+      size: { required: false, default: 20, minimum: 1, type: int32 }
+    response: "ItemResponse[] без envelope, total, hasNext и ownerId."
+    ordering: "id ASC; OffsetBasedPageRequest передаёт точный offset, включая некратный size. Максимальный size не задан."
+    selection: "Только owner.id из header, независимо от available; available=false тоже возвращается."
+    user_existence: "UserRepository не вызывается; неизвестный ID без вещей возвращает 200 []. Это не доказательство существования пользователя."
+    enrichment: "Пакетно загружаются bookings/comments; nextBooking — ближайшее start > now среди APPROVED, lastBooking — максимальное end <= now среди APPROVED. Comments без явно заданного порядка."
+    errors: "400 при обязательных/binding/пагинационных ошибках gateway; неожиданные runtime/transport failures не имеют единой прикладной схемы."
+  create:
+    method: POST
+    path: /items
+    query: none
+    request: CreateItemRequest
+    response: ItemResponse
+    required_fields:
+      name: "Ненулевой String с хотя бы одним символом, не совпадающим с Java regex \\s. Пустая/только пробельная строка не проходит Pattern."
+      description: "Те же NotNull и Pattern; многострочный текст разрешён."
+      available: "Ненулевой Boolean, допустимы true и false; отсутствие/null — 400."
+    optional_nullable_fields: [id, nextBooking, lastBooking, comments, requestId]
+    ignored_fields: "Mapper не использует id, nextBooking, lastBooking, comments; id генерируется БД. Валидные по типу значения игнорируются, но десериализация и вложенный @Valid всё равно могут отклонить невалидный body."
+    request_id: "Отсутствие/null означает создание без связи. Ненулевой requestId загружается через ItemRequestRepository.findById; нет запроса — 404. Проверки принадлежности ItemRequest или его автора относительно владельца нет."
+    ownership: "Сначала UserRepository.findById(header); нет пользователя — 404; найденный пользователь становится owner."
+    transaction: "@Transactional; save(Item), затем ItemMapper.toItemResponse."
+    errors: "400 валидация/binding; 404 отсутствующий пользователь или указанный ItemRequest. Единый код DB/commit failure не гарантирован."
+    idempotency: "Idempotency key и дедупликации нет; одинаковые POST могут создать несколько вещей. UNIQUE по name/description отсутствует."
+  update:
+    method: PATCH
+    path: /items/{itemId}
+    query: none
+    request: UpdateItemRequest
+    response: ItemResponse
+    fields: "Все поля DTO необязательны и nullable: id, name, description, available, nextBooking, lastBooking, comments, requestId."
+    mutable_fields: [name, description, available]
+    ignored_fields: "id, nextBooking, lastBooking, comments, requestId не применяются; связь с ItemRequest не меняется. Типы и вложенный @Valid учитываются gateway при приёме DTO."
+    semantics:
+      absent: "Отсутствующие name/description/available становятся null и оставляют сохранённое значение."
+      explicit_null: "Явный null эквивалентен отсутствию; очистить значение или requestId через PATCH нельзя."
+      blank_string: "name/description = '' либо только Java regex whitespace -> gateway 400, ItemClient не вызывается."
+      nonblank_string: "Ненулевой непустой по Pattern текст сохраняется как передан, без trim; многострочное описание разрешено."
+      boolean_false: "available=false применяется через Optional.ofNullable, не теряется как falsy."
+      partial: "Каждое ненулевое изменяемое поле применяется независимо; остальные сохраняются."
+      no_changes: "{} или только null/игнорируемые поля проходят DTO validation; для существующей вещи владельца сервис вызывает save и возвращает 200 без изменения бизнес-полей."
+      missing_body: "Отсутствующий body или JSON null не равны {}: @RequestBody required, ожидается 400."
+    ownership: "Сначала findById(itemId): нет вещи — 404; затем сравнение owner.id с header: чужая вещь — 403 ItemForbiddenException."
+    user_existence: "Отдельной проверки UserRepository нет; неизвестный userId для существующей чужой вещи получает 403, а не 404 пользователя."
+    transaction: "@Transactional; read-modify-save без @Version и без блокировки Item; нет ETag/If-Match. Защита от потерянных обновлений не гарантирована."
+    errors: "400 validation/binding, 404 вещь, 403 владелец; 409 только если DataIntegrityViolationException пойман внутри try вокруг save и преобразован в ItemAlreadyExistsException. Ошибки flush/commit вне catch могут иметь другой результат."
+  response_fields:
+    schema: "ItemResponse; каждое поле OpenAPI optional nullable, generated records также допускают null."
+    id: "int64; обычно ID сохранённой вещи."
+    name: "string"
+    description: "string"
+    available: "boolean"
+    requestId: "int64 или null"
+    nextBooking: "ItemBookingResponse или null; id/bookerId optional nullable int64."
+    lastBooking: "Тот же ItemBookingResponse."
+    comments: "Массив CommentResponse или null; id/text/authorName/created optional nullable, created — LocalDateTime без offset/Z."
+    write_vs_read: "POST/PATCH используют базовый ItemMapper: не обогащают comments/lastBooking/nextBooking; owner GET обогащает их. Нельзя заменить полную строку ответом записи и потерять enrichment."
+  storage_limits:
+    name: "schema.sql: VARCHAR(255) NOT NULL"
+    description: "schema.sql: VARCHAR(512) NOT NULL"
+    other: "available/owner_id NOT NULL; request_id nullable FK; Item не содержит @Version."
+    validation_gap: "В OpenAPI/generated Bean Validation нет maxLength/@Size; превышение длины доходит до БД. Не обещать 400 или 409 для каждого такого сбоя."
+  availability_and_bookings:
+    - "ItemServiceImpl.update меняет только Item, не отменяет и не меняет статусы/интервалы существующих bookings."
+    - "BookingServiceImpl.create проверяет available; false даёт ValidationException -> 400 до save Booking. При true действуют остальные правила booking, включая запрет владельцу бронировать свою вещь (404)."
+    - "BookingServiceImpl.approve не проверяет available: WAITING может быть подтверждён или отклонён и при false."
+    - "Search выбирает только available=true; owner list показывает оба значения. true не означает отсутствие занятости или гарантию успешного бронирования."
+    - "Проверка available при создании booking и PATCH Item не синхронизированы общей блокировкой; исход конкурентных транзакций не гарантирует запрета всех уже начавшихся бронирований."
+  other_confirmed_operations:
+    delete: "DELETE /items/{itemId} присутствует в обоих контроллерах, ItemClient и сервисе; header и проверка owner отсутствуют. Исключён из frontend scope, не предлагать кнопку удаления."
+    detail: "GET /items/{itemId} с header возвращает ItemResponse; user existence не проверяет, comments добавляются всем, booking summaries только при совпадении owner. В первой итерации не требуется: синхронизация через owner list."
+  error_contract:
+    server_handled: 'Объект {message: "HttpStatus.NOT_FOUND|FORBIDDEN|CONFLICT|BAD_REQUEST", error: "текст", localDateTime: "yyyy-MM-dd HH:mm:ss"}; message содержит строку статуса, error — прикладное описание.'
+    gateway_handled: 'ErrorHandler для IllegalArgumentException/ConstraintViolationException: 400, {error: "текст"}.'
+    framework: "MethodArgumentNotValidException, HandlerMethodValidationException, missing header, binding, unreadable body не имеют собственного handler здесь; не обещать такую же JSON-структуру или field errors. Неверный media type может дать 415."
+    forwarding: "BaseClient возвращает статус HTTP-ошибки server и raw byte body, не нормализует ошибку и не сохраняет все исходные headers. Нельзя полагаться только на Content-Type."
+    frontend_basis: "HTTP status — основа классификации. Error body может быть JSON другой формы, текстом, HTML или пустым; не выводить raw body/stack trace/SQL пользователю."
+
+contract_discrepancies:
+  - "OpenAPI перечисляет только 200, без фактических 400/403/404/409 и error schemas; domain SDD описывает часть ошибок."
+  - "OpenAPI и domain не задают длины name/description, а schema.sql ограничивает 255/512 символами; это ограничение хранения, не подтверждённая gateway validation."
+  - "OpenAPI включает response-подобные поля во входные DTO; код большинство игнорирует. PATCH requestId также игнорируется, хотя присутствует в schema. Domain фиксирует non-null update, но не перечисляет все игнорируемые поля и no-op варианты."
+  - "Domain ITEM-005 называет name/description non-blank; фактический Pattern использует Java regex \\s, что не равнозначно всем Unicode-пробелам и JavaScript trim."
+  - "Domain и specs/system.yaml согласуются с отсутствием @Valid в server и отсутствием проверки пользователя в owner GET. Существенного расхождения по POST/PATCH/offset/owner check не найдено."
+  - "Item каталога строже optional/nullable OpenAPI и не проверяет runtime JSON; реализованный owner flow использует отдельный nullable-aware OwnerItemResponse с проверкой используемых полей. Переработка поиска остаётся вне scope."
+  - "AGENTS.md содержит исторические сведения о Gradle 8.5 и отдельных копиях HTTP DTO; wrapper и api-contract подтверждают Gradle 8.14.6 и shared generated DTO. specs/system.yaml отражает актуальную архитектуру."
+
+architecture:
+  app: "Добавлен view='items' и nav button «Мои вещи» с aria-pressed. App условно монтирует ItemManagement с userId, registry и onWriteState; active prop отсутствует. Выбор пользователя остаётся в существующем selector."
+  components:
+    ItemManagement: "OwnerItems keyed по userId владеет list/query/revision, AbortController и identity guards GET/operation/form; один draft. Смена пользователя создаёт новый экземпляр, скрытие размонтирует раздел; cleanup прекращает ожидание и сохраняет unknown в registry."
+    ItemForm: "Одна controlled форма create/edit внутри раздела, без modal: повторно использует стили controls/cards и подходы валидации/guards BookingDialog, без универсального form framework."
+    presentation: "Owner article использует существующий визуальный стиль item-card; текущий ItemCard с «Забронировать» не использовать для owner actions и не переписывать ради абстракции."
+  api: "itemApi.ts: getOwnerItems/createItem/updateItem на Fetch API с user snapshot, signal, ItemHttpError по status и проверкой используемых response полей; searchItems сохраняет поведение."
+  types: "Item.ts содержит OwnerItemResponse, CreateItemRequest, UpdateItemRequest и типы mutation/recovery; TypeScript не генерируется, тип Item каталога сохранён."
+  mutation_guard: "Одна активная POST/PATCH в разделе: ref guard до первого await плюс disabled controls. Минимальные session notices/unknown metadata в App по исходному userId переживают размонтирование раздела; это локальные сведения об операции, не cache вещей и не новый глобальный store."
+  rationale: "Существующая state/effect/ref архитектура достаточна для трёх endpoint; отдельная форма проще modal и не требует focus trap. Изоляция owner DTO сохраняет контракт каталога."
+
+user_scenarios:
+  - "Выбрать пользователя -> открыть «Мои вещи» -> увидеть его страницу или отдельное empty-сообщение."
+  - "Нажать «Добавить вещь» -> заполнить поля -> один POST -> success -> GET первой страницы."
+  - "Нажать «Редактировать» у вещи -> изменить название/описание и/или доступность -> один PATCH только изменённых полей -> success -> GET текущей страницы."
+  - "Отменить форму до отправки без HTTP; закрыть во время записи с предупреждением, что ожидание прекращено, а сервер мог сохранить данные."
+  - "При ошибке GET повторить GET; при неизвестном исходе записи вручную обновить список и оценить текущее состояние без автоматического повтора записи."
+
+ui_states:
+  list:
+    idle: "Нет selectedUserId/готового selector либо раздел скрыт: нет нового GET; без пользователя нет строк и формы, показана подсказка."
+    loading: "Актуальный GET: aria-busy, статус загрузки, старые строки очищены; создание/редактирование и пагинация недоступны."
+    ready: "Непустая текущая страница; название/описание, текст «Доступно»/«Недоступно»/«Доступность неизвестна», действие «Редактировать»."
+    empty: "200 []: при from=0 — «У вас пока нет вещей» и создание; при from>0 — «На этой странице нет вещей» и Назад."
+    error: "Ошибка HTTP/network/JSON/schema: нет empty-сообщения и старых строк, есть retry GET; нет вывода, что вещей не существует."
+  form:
+    closed: "Нет черновика."
+    editing: "Controlled поля и доступные Отмена/submit при валидном изменённом payload."
+    submitting: "Поля/submit и другие записи заблокированы; Закрыть/Отмена и смена пользователя доступны."
+    success: "Отдельное подтверждение POST/PATCH; повторная отправка этой формы запрещена, Закрыть доступно независимо от refresh GET."
+    error: "Подтверждённая 4xx ошибка: черновик сохраняется в текущем контексте; ручное исправление и новая явная отправка допустимы."
+    unknown: "Сеть/abort/5xx/непроверяемый success response: предупреждение, сохранённые намерение и исходный userId, никаких автоматических повторов."
+
+forms:
+  placement: "Одна inline форма под заголовком раздела; при открытии focus на name. Другую вещь нельзя открыть вместо активной формы без явной Отмены."
+  create:
+    initial: "name='', description='', available=true; это реализованное UI-значение по умолчанию, backend default не заявлен."
+    payload: "Только {name, description, available}; requestId и response-поля не отправлять. available=false сериализовать явно."
+  edit:
+    initial: "Snapshot строки последнего актуального owner GET; отсутствующие/null name/description показывать как пустые inputs, available как «Неизвестно» до явного выбора true/false."
+    payload: "Только dirty name/description/available, сравнение с snapshot; false включать явно; null и неизменённые поля не отправлять."
+    no_op: "Если dirty payload пуст, Сохранить disabled, submit handler не вызывает PATCH. Возврат всех полей к исходным значениям снова отключает submit."
+    nullable: "Placeholder не считается значением и не превращается в PATCH. При неизвестной доступности разрешено менять только текст; для изменения available нужен явный boolean."
+    identity: "PATCH разрешён только для уникального Number.isSafeInteger id из актуального owner GET; null/отсутствующий/повторный id не даёт редактировать неоднозначную строку."
+  validation:
+    - "Название и описание при create, а также каждый dirty text при edit должны содержать непробельный символ; пустая/только whitespace строка блокирует HTTP."
+    - "Frontend проверяет и Java-совместимый ASCII whitespace набор, и string.trim(): сознательно строже backend для Unicode-пробелов, не выдавать это за backend-правило."
+    - "Отправлять введённый текст без автоматического trim: сохранять значимые пробелы и переносы строк; trim используется только для проверки."
+    - "Не более 255 Unicode code points для name и 512 для description, считая Array.from(value).length; это реализованная UI-защита от известного schema.sql лимита, не @Size gateway. На edit проверять только отправляемые поля."
+    - "available — boolean; строка 'false' и null не отправляются. Поля required/labels и сообщения связаны через aria-describedby/aria-invalid."
+    - "Ошибка валидации сохраняет черновик, фокусирует первое неверное поле; Enter в textarea создаёт перенос строки."
+  cancellation: "Отмена/Закрыть удаляет черновик. До submit HTTP отсутствует; после начала submit — abort ожидания, invalidation operation generation и unknown notice. Отмена не обещает rollback."
+  refresh_during_edit: "Ручной refresh/пагинация отключены при открытой editing/error форме; пользователь сначала сохраняет или отменяет. Серверный GET после success не заполняет заново закрываемую форму."
+
+request_lifecycle:
+  get:
+    - "Запуск только в active разделе при готовом selector и выбранном userId; from=0,size=20 при входе/смене пользователя. Без debounce и без search query."
+    - "Identity цикла реализована keyed owner/view lifetime, query revision и ссылкой на текущий AbortController. Новый query скрывает старые строки через несовпадение revision; ready/ошибки принимаются только при mounted, совпадающем controller и !aborted."
+    - "На смене user/страницы, refresh/retry, скрытии раздела и unmount — abort GET и invalidate generation."
+    - "После await getOwnerItems (включая response.json) success/error применяются только текущим controller; отдельного GET finally нет. Keyed lifetime и controller identity защищают A -> B -> A; одного сравнения userId недостаточно."
+    - "Retry повторяет только текущий GET с тем же from; Обновить сбрасывает from=0."
+  mutation:
+    - "Запуск только явным submit, никогда из effect. intent сохраняет userId, mode, itemId/body до fetch; identity pending Operation и active FormTarget используется вместо числовой operation sequence. Header не пересчитывается после await."
+    - "Синхронно занять inFlight ref до await; в submitting запрещены другие POST/PATCH и изменение полей. StrictMode/двойной клик/Enter не создают повторный запрос."
+    - "До POST/PATCH инвалидировать/abort старый GET, чтобы старый список не затёр подтверждённый результат. Не делать optimistic updates."
+    - "Смена пользователя, selector reset, скрытие раздела, закрытие формы или unmount инвалидируют форму и abort ожидание; pending запись получает unknown metadata исходного userId."
+    - "Очистить rows, draft, validation и success старого пользователя до отображения нового. Старые success/error/finally не меняют новый UI, guard нового запроса или refresh sequence даже после A -> B -> A."
+    - "Unknown notice старой операции показывать только при выбранном исходном userId. В новом контексте не показывать старые названия, черновики и строки. Session metadata не хранить в localStorage."
+    - "Обычные повторные render/remount страницы не снимают неизвестность и не запускают повторную запись. Полный reload теряет session metadata; это ограничение явно указано."
+  pagination:
+    - "size=20; Назад from=max(0,from-20), Далее from+20; порядок backend id ASC сохраняется."
+    - "Далее доступно только при length=20 и отсутствии loading/блокирующей формы; меньше 20 или [] отключают Далее. Дополнительно from <= 2147483647-20 защищает int32 от переполнения. Назад доступно при from>0 в ready/empty."
+    - "Нет total pages и обещания, что полная страница имеет продолжение; пустой следующий переход допустим. Не загружать весь список обходом страниц."
+
+data_synchronization:
+  success:
+    - "Успех записи — ожидаемый HTTP 200 с валидным объектом ItemResponse для используемых полей; nullable/omitted поля допустимы. Если PATCH вернул ненулевой id, он должен совпадать с запрошенным."
+    - "Ровно один актуальный refresh: POST -> from=0, PATCH -> текущий from. Не сортировать и не вставлять response записи локально; вещь после POST может находиться на другой странице id ASC."
+    - "Success notice отдельно от GET состояния. Сбой refresh не превращает запись в failure и не разрешает повторно отправить успешную форму; retry повторяет только GET."
+    - "Пустой GET после PATCH с from>0 сохраняет текущий offset и Назад; автоматических циклов перехода/повторного PATCH нет."
+    - "Возврат в «Мои вещи» всегда выполняет свежий owner GET; не сохранять cache вещей предыдущего пользователя."
+  response_validation: "Принимать только объект ItemResponse и массив таких объектов для GET. Проверять используемые optional nullable id/name/description/available; ID только safe integer, тексты string|null, available boolean|null. Отклонять scalar/null root, null element, неверный тип используемого поля, malformed JSON. Неиспользуемые дополнительные поля можно игнорировать."
+  rendering: "Nullable/omitted name/description — безопасные текстовые placeholders, available=null/omitted — неизвестно, не false. React text rendering без HTML injection. Некорректный id в JSON — schema error; отсутствующий id допустим, но без edit action."
+  other_views: "Owner mutations не меняют booking statuses и decision registry. При возврате в поиск после актуального item success или unknown очистить потенциально старые результаты и повторить прежний непустой запрос через существующий debounce с текущим userId; не создавать бронирование автоматически. При следующем открытии BookingList действует его существующий GET lifecycle."
+  authority: "Backend — источник истины. GET отражает снимок, а не блокировку будущих изменений; отсутствие optimistic update не обеспечивает concurrency control."
+
+error_handling:
+  get: "HTTP status + локальное понятное сообщение; network/schema — отдельная ошибка загрузки и retry. Abort устаревшего GET не показывать как failure."
+  mutation_4xx:
+    400: "Проверьте поля и параметры запроса; локальные ошибки и общий server error различаются, неизвестное field mapping не придумывать."
+    403: "Изменение доступно только владельцу; не обходить проверку и не пробовать другие userId."
+    404: "POST: пользователь или связанный запрос не найден; UI requestId не посылает. PATCH: вещь не найдена. Предложить Обновить, не трактовать всё как отсутствие пользователя."
+    409: "Конфликт сохранения; не утверждать, что название занято. Сохранить draft, предложить перечитать данные перед новым явным действием."
+    other: "Общий отказ с HTTP status; не зависеть от схемы/Content-Type error body."
+  unknown_outcome:
+    conditions: [network_failure_after_dispatch, aborted_wait_after_dispatch, http_5xx, unexpected_success_status, invalid_or_unreadable_200_body, mismatched_patch_response_id]
+    message: "Не удалось подтвердить результат сохранения. Сервер мог сохранить изменения. Обновите список перед новым действием; повторное создание может создать дубль."
+    handling:
+      - "Не отправлять POST/PATCH повторно автоматически и не показывать «изменения отменены». Для GET допустим только явный retry/Обновить."
+      - "Заблокировать submit исходной unknown формы. Доступны Закрыть и явная «Обновить список»; временно разрешить этот GET несмотря на открытый unknown state."
+      - "Хранить исходный userId, тип операции, itemId для PATCH и intended payload в session metadata; не показывать эти данные другому пользователю."
+      - "Ни пустой список, ни несовпадение данных после GET не доказывают rollback: исходная транзакция могла ещё выполняться. Совпадение полей PATCH также не доказывает, какая операция записала их."
+      - "После ручного GET показать текущий снимок, сохраняя unknown warning. Для нового POST/PATCH требуется отдельное явное подтверждение «Понимаю риск, начать новое действие» и новая форма из свежих данных; это новое намерение, не retry старого запроса."
+      - "Для POST нет надёжной идентификации созданной вещи по name/description: значения не уникальны, а первая страница может её не содержать. Не снимать unknown автоматически по похожей строке."
+      - "Не переносить session recovery протокол booking approval на Item и не считать PATCH безопасным для blind retry: конкурентные изменения могли произойти после исходного запроса."
+    distinction: "HTTP 200 с повреждённым DTO означает неподтверждённое состояние результата, а не доказанную неудачу транзакции; при таком ответе всё равно запрещён автоматический повтор записи."
+
+accessibility:
+  - "Нативные nav buttons с aria-pressed; секция с h2, article с названием и доступными именами edit actions, различимыми по вещи/позиции."
+  - "Label для name input, description textarea и boolean select/checkbox; required, aria-invalid и aria-describedby по ошибкам. Доступность показывается текстом, не только цветом."
+  - "role=status для загрузки/успеха, role=alert для ошибок/unknown; aria-busy на активной области. Нет озвучивания устаревших результатов."
+  - "Inline форма не объявляется modal, не перехватывает Tab; естественный порядок Tab/Shift+Tab, Enter submit вне textarea, Escape выполняет Отмена с той же unknown-семантикой."
+  - "После открытия focus на name, после отмены/закрытия — на connected opener либо заголовок раздела. При смене user focus остаётся в selector; завершение запроса не крадёт focus."
+  - "Видимый focus, native disabled, управление с клавиатуры; длинные тексты переносятся, форма и controls помещаются на узком экране."
+
+acceptance_criteria:
+  - id: FE-ITEM-001
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "ItemManagement.tsx: no-user section; App.tsx: usersStatus gate и conditional mount"
+      automated: "ItemManagement.test.tsx и ItemManagementApp.test.tsx: no-user/selector pending, нет GET/формы/записей"
+      http_integration: "Не применяется к UI gate; HTTP-001 подтверждает только owner endpoint."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Пользователь не выбран или selector не готов"
+    when: "Открыт раздел «Мои вещи»"
+    then: "Подсказка вместо данных/формы, нет GET/POST/PATCH; действия создания и редактирования недоступны."
+  - id: FE-ITEM-002
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "App.tsx: mount только items; OwnerItems useEffect и SIZE=20; itemApi.ts: getOwnerItems"
+      automated: "ItemManagementApp.test.tsx: скрытый раздел/готовность selector; itemApi.test.ts: URL/header/signal"
+      http_integration: "HTTP-001: реальный owner GET через proxy; UI activation отдельно не измерялась."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Выбран пользователь"
+    when: "Раздел становится активным"
+    then: "GET /items?from=0&size=20 с его header, без search text; скрытый раздел не начинает GET."
+  - id: FE-ITEM-003
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "OwnerItems rows.map сохраняет порядок ответа; текст availability, только edit action"
+      automated: "ItemManagement.test.tsx: loading -> ready, порядок и отсутствие book/delete"
+      http_integration: "HTTP-001: owner list, id ASC, true/false, изоляция; UI rendering подтверждён отдельно."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "GET возвращает корректные вещи"
+    when: "Ответ актуален"
+    then: "Порядок id ASC сохраняется, показаны название, описание, текст доступности true/false; нет booking/delete actions в owner articles."
+  - id: FE-ITEM-004
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "OwnerItems: разные сообщения empty по query.from; unknown user не объявляется существующим"
+      automated: "ItemManagement.test.tsx: [] from=0 и from=40 с Назад"
+      http_integration: "HTTP-001: пустая offset-страница; отсутствие user lookup подтверждено статически, индивидуальный HTTP unknown-user протокол не предоставлен."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "GET вернул []"
+    when: "from=0 либо from>0"
+    then: "Соответственно показано «У вас пока нет вещей» либо пустая страница с Назад; unknown user не объявляется существующим."
+  - id: FE-ITEM-005
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "OwnerItems: list phase/revision, rows только ready, retry changeList(query.from)"
+      automated: "ItemManagement.test.tsx: HTTP/network/schema, retry offset=20"
+      http_integration: "HTTP-004: реальные 400; UI retry/повреждённые ответы/сетевая ошибка проверены mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "GET pending или завершился HTTP/network/schema ошибкой"
+    when: "Цикл актуален"
+    then: "Отдельные loading/error, без старых строк и ложного empty; retry повторяет только GET с текущим offset."
+  - id: FE-ITEM-006
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "parseOwnerItem; OwnerItems idCounts, nullable placeholders и disabled edit"
+      automated: "itemApi.test.ts: nullable/type/unsafe id matrix; ItemManagement.test.tsx: omitted/null/duplicate ids"
+      http_integration: "HTTP-001/002: наблюдаемые DTO совместимы; все nullable/duplicate варианты не воспроизводились."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Ответ содержит optional nullable поля"
+    when: "Показана строка"
+    then: "Placeholders безопасны; неизвестная доступность не выглядит false; missing/null/дублирующийся id не даёт отправить неоднозначный PATCH."
+  - id: FE-ITEM-007
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "SIZE=20, changeList, disabled условия и int32 guard; нет total"
+      automated: "ItemManagement.test.tsx: 0/20/40/Назад, полная/неполная/пустая страница"
+      http_integration: "HTTP-001: точная offset-пагинация и пустая страница endpoint; браузерные переходы size=20 не подтверждены."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+      limits: "UI пагинация полностью подтверждена mocks, endpoint — HTTP. Полноценные браузерные переходы при size=20 не подтверждены; достаточность ручных данных неизвестна."
+    given: "Страница длиной 20 либо меньше 20"
+    when: "Используются Далее/Назад"
+    then: "Offset меняется на 20, Далее разрешено только при length=20, [] на следующей странице допускает Назад, total pages не показывается."
+  - id: FE-ITEM-008
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "OwnerItems: controller identity, mounted/ref и cleanup; keyed user lifetime в App"
+      automated: "ItemManagement.test.tsx и ItemManagementApp.test.tsx: stale GET/JSON/error, A -> B -> A, unmount"
+      http_integration: "Не выполнялась управляемая реальная перестановка HTTP; mocks подтверждают frontend guards."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "GET pending"
+    when: "Смена user/page, refresh, скрытие или unmount"
+    then: "Abort и generation invalidation; поздние success/error/finally и JSON старого GET игнорируются, включая A -> B -> A."
+  - id: FE-ITEM-009
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "ItemForm: controlled useState, пустой текст и true create default"
+      automated: "ItemForm.test.tsx: default/focus/required, ввод не вызывает submit"
+      http_integration: "Не применяется к начальному состоянию формы; HTTP-002 подтверждает контракт create."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Пользователь открывает создание"
+    when: "Форма показана"
+    then: "Controlled name/description пусты, available=true явно; поля меняются без HTTP, selector остаётся источником userId."
+  - id: FE-ITEM-010
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "ItemForm submit; OwnerItems intent/user snapshot; createItem whitelist body"
+      automated: "itemApi.test.ts, ItemForm.test.tsx, ItemManagement.test.tsx: POST, false, header и отсутствие лишних полей"
+      http_integration: "HTTP-002: два успешных POST, true/false; одиночность UI dispatch подтверждена mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Create body валиден, в том числе available=false"
+    when: "Явный submit"
+    then: "Один POST /items с JSON только name/description/available и исходным user header; requestId/id/enrichment отсутствуют."
+  - id: FE-ITEM-011
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "textError: ASCII whitespace + trim, Array.from limits; dirty validation и aria errors"
+      automated: "ItemForm.test.tsx: blank/Unicode, 254/255/256 и 511/512/513, dirty edit/focus"
+      http_integration: "HTTP-002/004: текст/отказы; граничные длины 255/512 через HTTP не проверены, это UI-критерий."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Создание или dirty текст редактирования пуст, whitespace-only либо длиннее 255/512 code points"
+    when: "Submit"
+    then: "HTTP отсутствует, ошибка связана с полем, focus на первом неверном поле; граничные 255/512 и многострочный текст допустимы."
+  - id: FE-ITEM-012
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "ItemForm body сравнивается со snapshot; updateItem whitelist; false сохраняется"
+      automated: "ItemForm.test.tsx и ItemManagement.test.tsx: dirty matrix; itemApi.test.ts: sparse PATCH"
+      http_integration: "HTTP-003: partial, false, сохранение неизменённых бизнес-полей; HTTP не доказывает вычисление dirty UI."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Открыто редактирование актуальной вещи"
+    when: "Меняются отдельные поля"
+    then: "PATCH /items/{id} посылает только отличия от snapshot, без null/response/requestId; доступность false не теряется, нетронутые поля отсутствуют."
+  - id: FE-ITEM-013
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "ItemForm changed/disabled и submit guard; updateItem отвергает пустой body"
+      automated: "ItemForm.test.tsx, ItemManagement.test.tsx и itemApi.test.ts: no-op и возврат к snapshot"
+      http_integration: "HTTP-003: backend принимает {}; frontend намеренно его не отправляет. Отсутствие dispatch подтверждено mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Все поля edit совпадают с исходным snapshot"
+    when: "Нажатие/программный submit, в том числе после возврата изменений назад"
+    then: "Сохранить disabled и handler не отправляет PATCH {}, хотя backend такой запрос принимает."
+  - id: FE-ITEM-014
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "ItemForm nullable snapshot: пустой display и unknown option; dirty только изменённые поля"
+      automated: "ItemForm.test.tsx и ItemManagement.test.tsx: null/omitted text/available, выбор false"
+      http_integration: "HTTP-003: семантика omitted/null/false; nullable snapshot UI проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Edit snapshot содержит null/omitted текст или available"
+    when: "Пользователь меняет только одно другое поле"
+    then: "Неизвестные значения не сериализуются как пустые строки/false; отправляется только явно изменённое валидное поле."
+  - id: FE-ITEM-015
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "OwnerItems operation ref до await, ItemForm locked; onWriteState в App"
+      automated: "ItemManagement.test.tsx: batch multiple submit, поля disabled, ровно один POST/PATCH"
+      http_integration: "Реальный double submit/конкурентные транзакции не проверялись; frontend guard подтверждён mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Начат POST или PATCH"
+    when: "Повторный клик, Enter, submit event или render"
+    then: "Синхронный guard допускает ровно один запрос; другие записи и поля disabled до определения исхода или закрытия."
+  - id: FE-ITEM-016
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "activeForm ref, formBlocksNavigation и changeList/openForm guards"
+      automated: "ItemManagement.test.tsx: draft блокирует другую форму/refresh/page; ItemForm phase tests"
+      http_integration: "Не применяется к UI блокировке; HTTP этого поведения не подтверждает."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Открыта editing/error форма"
+    when: "Попытка открыть другую вещь, refresh или пагинацию"
+    then: "Черновик не заменяется фоновыми данными; требуется сохранить или отменить текущую форму."
+  - id: FE-ITEM-017
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "closeForm очищает form; cleanup на смене view; post-render restoreFocus"
+      automated: "ItemForm.test.tsx, ItemManagement.test.tsx и ItemManagementApp.test.tsx: cancel/Escape/view, нет записи"
+      http_integration: "Не применяется к отсутствию UI dispatch; проверено mocked frontend."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Форма ещё не отправлялась"
+    when: "Отмена, Escape или уход из раздела"
+    then: "Черновик удалён, POST/PATCH не было; focus возвращается по accessibility правилам."
+  - id: FE-ITEM-018
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "closeForm/cleanup: abort ожидания, registry.set(userId), rememberUnknown"
+      automated: "ItemManagement.test.tsx и ItemManagementApp.test.tsx: pending POST/PATCH close/unmount, поздний ответ"
+      http_integration: "Реальный abort после server commit не воспроизводился; rollback не обещается."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "POST/PATCH ожидает ответ"
+    when: "Закрытие, уход из раздела или unmount"
+    then: "Ожидание abort, форма инвалидирована, unknown metadata исходного пользователя сохраняется; нет обещания rollback или автоматического повторения."
+  - id: FE-ITEM-019
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "Keyed owner lifetime и App gate; registry разделён по userId"
+      automated: "ItemManagement.test.tsx и ItemManagementApp.test.tsx: reset/user change, header B, нет данных A"
+      http_integration: "HTTP-001/004: изоляция owner GET и owner check; смена UI контекста отдельно mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "GET/форма/запись пользователя A активны"
+    when: "Выбран B или selector сброшен"
+    then: "Данные/черновик/success A немедленно скрыты; новый header берётся только из B, unknown A не показывается B."
+  - id: FE-ITEM-020
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "Operation identity/current и keyed lifetime; старый finally не снимает новый guard"
+      automated: "ItemManagement.test.tsx: POST/PATCH A -> B -> A, late success/error/json/json-error/finally"
+      http_integration: "Детерминированная перестановка реальных HTTP не выполнялась; frontend подтверждён promises."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "После A -> B -> A начата новая операция"
+    when: "Завершается старый POST/PATCH или его JSON/error/finally"
+    then: "Старый цикл не меняет поля, уведомления, guard и refresh нового; сохранённая unknown-запись не исчезает из-за позднего ответа."
+  - id: FE-ITEM-021
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "submit success: savedNotice отдельно, changeList(0), нет локальной вставки response"
+      automated: "ItemManagement.test.tsx: POST nullable 200, один GET from=0, response не становится row"
+      http_integration: "HTTP-002: сохранение/DTO create; число UI refresh и callback проверены mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "POST вернул актуальный 200 с валидным nullable ItemResponse"
+    when: "Обрабатывается успех"
+    then: "Success отдельно от списка, ровно один GET from=0; нет локальной вставки и обещания видимости новой вещи на первой странице."
+  - id: FE-ITEM-022
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "submit PATCH success: changeList(query.from), phase success locked"
+      automated: "ItemManagement.test.tsx: PATCH nullable 200, текущий offset, один GET, no resubmit"
+      http_integration: "HTTP-003: реальный PATCH/последующее чтение; UI refresh отдельно mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "PATCH вернул актуальный 200 с валидным ItemResponse"
+    when: "Обрабатывается успех"
+    then: "Ровно один GET текущего offset; response не подменяет enriched строку, повторный submit успешной формы запрещён."
+  - id: FE-ITEM-023
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "savedNotice независим от list/error; retry GET текущего offset и Назад"
+      automated: "ItemManagement.test.tsx: success + GET 503/retry/empty с from=20, один write"
+      http_integration: "Контролируемый реальный GET failure после commit не воспроизводился."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Запись успешна, последующий GET не удался или вернул пустую страницу"
+    when: "Пользователь видит результат"
+    then: "Success записи сохраняется; retry только GET, пустая страница с from>0 сохраняет Назад; POST/PATCH не повторяются."
+  - id: FE-ITEM-024
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "ItemHttpError.status; writeError 400/403/404/409/other 4xx, phase error сохраняет draft"
+      automated: "itemApi.test.ts и ItemManagement.test.tsx: 4xx/status/error-body matrix, без raw HTML"
+      http_integration: "HTTP-004: реальные 400/403/404, owner check и неоднородные error bodies; HTTP 409 не проверен."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Получена 400/403/404/409 или другая 4xx"
+    when: "Показана ошибка записи"
+    then: "Текст соответствует status и операции, draft сохраняется; 403 не обходится, 409 не называется занятым названием; неизвестная error schema не ломает UI."
+  - id: FE-ITEM-025
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "writeItem: только 200 и DTO validator; mismatched id; catch -> unknown/locked"
+      automated: "itemApi.test.ts и ItemManagement.test.tsx: network/abort/5xx/201/204/bad JSON/schema/id"
+      http_integration: "Реальные 5xx, повреждённый 200 и потеря ответа после commit не воспроизводились."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "После dispatch возникли network/abort/5xx/неожиданный success status/невалидный 200 либо другой id PATCH"
+    when: "Определяется исход"
+    then: "Unknown warning, submit исходной формы заблокирован; нет success и автоматического POST/PATCH."
+  - id: FE-ITEM-026
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "App itemRecovery Map; manualFor/checkedUnknowns и acknowledgeRisk, warning сохраняется"
+      automated: "ItemManagement.test.tsx: GET failure/[]/совпадение, явное подтверждение и новая форма; App remount"
+      http_integration: "Реальное разрешение исхода транзакции GET не доказано и не обещано."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Сохранён unknown исходного пользователя"
+    when: "Возврат к нему и явное Обновить"
+    then: "GET показывает текущий снимок, но не доказывает rollback и не снимает warning по пустоте или совпадению полей; новое намерение требует отдельного подтверждения риска."
+  - id: FE-ITEM-027
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "submit инвалидирует getRequest; mounted/controller/revision guards; listReady ref"
+      automated: "ItemManagement.test.tsx: late JSON, refresh+open в одном batch, success sync"
+      http_integration: "Реальная конкурентная перестановка HTTP/транзакций не проверялась."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Новый GET начался до или во время записи"
+    when: "Приходит старый список"
+    then: "Generation guard не позволяет ему восстановить устаревшие строки поверх цикла синхронизации после записи."
+  - id: FE-ITEM-028
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "Текст «Недоступно»; ItemForm сообщает о сохранении bookings; backend update/approve проверены чтением"
+      automated: "ItemManagement.test.tsx: PATCH false, owner row остаётся, нет ложного сообщения об отмене"
+      http_integration: "HTTP-003/005: unavailable остаётся в owner list, меняет поиск и запрещает новый booking. Существующие bookings и approve WAITING при false подтверждены только статически."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+      limits: "Сохранение существующих bookings и возможность approve WAITING при available=false — вывод чтения backend, отдельный HTTP-сценарий не выполнялся."
+    given: "Пользователь сохраняет available=false"
+    when: "GET подтверждает новое состояние"
+    then: "Вещь остаётся в owner list с текстом «Недоступно»; UI не сообщает об отмене bookings или запрете approve существующего WAITING."
+  - id: FE-ITEM-029
+    status: implemented_and_automated_verified
+    verification: partially_verified
+    evidence:
+      implementation: "React text rendering; ItemForm не trim payload; App.css: pre-wrap/overflow-wrap/media"
+      automated: "ItemForm.test.tsx, ItemManagement.test.tsx и itemApi.test.ts: текст без trim, HTML не становится DOM markup"
+      http_integration: "HTTP-002/003: UTF-8, кириллица, emoji, пробелы/переносы; реальный responsive layout этим не проверен."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+      limits: "Строки/безопасный rendering подтверждены; переносы на узком экране поддержаны CSS, отдельный браузерный результат адаптивности отсутствует. Общий PASS не закрывает эту часть критерия."
+    given: "Ввод с переносами, пробелами и HTML-подобным текстом"
+    when: "Submit и rendering"
+    then: "Значимые пробелы/переносы не обрезаются, текст не исполняется как HTML, переносится на узком экране."
+  - id: FE-ITEM-030
+    status: implemented_and_automated_verified
+    verification: partially_verified
+    evidence:
+      implementation: "Native controls, labels, Escape; focus-visible CSS; restoreFocus effect после close render, доступный opener иначе heading"
+      automated: "ItemForm.test.tsx/ItemManagement.test.tsx/ItemManagementApp.test.tsx: focus/textarea/cancel/selector, регрессии закрытия pending и success"
+      http_integration: "Не применяется к нативной клавиатурной навигации; HTTP её не подтверждает."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+      limits: "Дефект потери focus исправлен и покрыт регрессиями; нативные Tab/Shift+Tab/Enter и видимый focus в браузере не имеют индивидуального протокола. Общего PASS недостаточно для полной верификации."
+    given: "Клавиатура используется для nav/списка/формы"
+    when: "Tab, Shift+Tab, Enter, Escape"
+    then: "Нативные controls доступны, textarea сохраняет Enter как перенос, Отмена работает без focus trap; labels, видимый focus и возврат к opener/heading соблюдены."
+  - id: FE-ITEM-031
+    status: implemented_and_automated_verified
+    verification: partially_verified
+    evidence:
+      implementation: "ItemForm/OwnerItems: aria-busy, role=status/alert, aria-invalid/describedby; availability текстом, async без focus"
+      automated: "ItemForm.test.tsx и ItemManagement.test.tsx: DOM ARIA/error associations, late responses не меняют focus"
+      http_integration: "Не применяется к фактической озвучке; HTTP не доказывает assistive technology."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+      limits: "DOM ARIA и focus semantics подтверждены; использование screen reader и фактическая озвучка не подтверждены. Общий ручной PASS не является таким свидетельством."
+    given: "Меняются loading/error/success/unknown"
+    when: "Работает assistive technology"
+    then: "aria-busy/status/alert и связанные field errors дают понятные сообщения; текст доступности не зависит от цвета, фоновые ответы не крадут focus."
+  - id: FE-ITEM-032
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "App changeView/handleItemWriteState сбрасывает каталог после success/unknown/pending; debounce 400 ms, booking registry сохранён"
+      automated: "ItemManagementApp.test.tsx и itemApi.test.ts: search regression/refresh/no booking write/unique keys; прежние 118 тестов проходят"
+      http_integration: "HTTP-005: поиск меняется при available, unavailable booking отклонён; UI debounce/booking list/approval подтверждены прежними и новыми mock-тестами."
+      manual_browser: "MANUAL-001: общий пользовательский PASS; индивидуальный результат критерия не предоставлен."
+    given: "Поиск и бронирования уже работают"
+    when: "Добавлен раздел и выполнена owner mutation"
+    then: "Контракты поиска, debounce, booking create/list/approval и registry сохраняются; возврат в поиск после success/unknown перечитывает прежний запрос без старых карточек и без записи booking."
+
+test_scenarios:
+  execution_status: "Предыдущие автоматические и HTTP-проверки выполнены; пользователь сообщил общий ручной PASS без детализации. Эта синхронизация использует результаты и читает код/тесты, не повторяет прогоны. Доказательства и границы — в acceptance_criteria и verification_results."
+  automated:
+    stack: "Существующие Vitest + React Testing Library + jsdom, mocked fetch; без новых зависимостей."
+    api: "Методы/URL/query/header/body/signal; POST без requestId; sparse PATCH и false; 200 nullable response; non-array/scalar/null element/неверные типы/unsafe id/malformed JSON; mismatch PATCH id; 400/403/404/409/5xx, пустой/JSON/HTML error body."
+    forms: "Controlled create/edit, dirty/no-op, null snapshots, сохранение пробелов/переносов; blank/Unicode whitespace; 254/255/256 и 511/512/513 code points, surrogate pairs; false; double submit ref guard; cancel до и после dispatch."
+    lifecycle: "Controlled promises с GET/POST/PATCH и задержанным response.json(), success/error/finally во всех критичных порядках; A -> B -> A, закрытие/remount и игнорирующий abort mock; отдельные pending старого и нового пользователя."
+    synchronization: "Один success refresh, POST offset=0/PATCH текущий; refresh failure не повторяет запись; unknown сохраняется через user/view changes, ручной GET не разрешает blind retry; подтверждение нового намерения отдельно."
+    list: "No user/hidden, loading/ready/empty/error/retry, порядок, nullable/дублирующиеся id, pagination 0/20/40/Назад и пустая последняя страница."
+    regression: "App/ItemCard/bookingApi/BookingList/BookingApproval: поиск и 400 ms debounce, выбор пользователя, создание и решение booking; новый раздел не добавляет запросов в скрытом состоянии."
+    accessibility: "Accessible names, native disabled, labels/descriptions, aria-busy/status/alert, keyboard и focus; jsdom не доказывает фактическую озвучку screen reader."
+    prior_commands: ["npm.cmd test", "npm.cmd run lint", "npm.cmd run build"]
+    execution: "Исторический PASS по сообщению пользователя; команды сейчас не запускались."
+  http_integration:
+    evidence: [HTTP-001, HTTP-002, HTTP-003, HTTP-004, HTTP-005]
+    execution: "Исторический контролируемый прогон через localhost:5173; цепочка Vite proxy -> Gateway -> Server -> PostgreSQL. Это HTTP-интеграция, не браузерная автоматизация."
+    boundaries: "Граничные HTTP длины строк, 409/5xx, concurrency и response loss после commit не проверены. Сохранение существующих bookings и approve WAITING при false — только статический анализ."
+  manual_browser:
+    evidence: MANUAL-001
+    execution: "Пользователь сообщил: «ручное тестирование прошло успешно». Общий PASS без индивидуальных результатов; агент браузерный прогон не выполнял."
+    checklist_source: "Ранее подготовленный пошаговый Item Management чек-лист в доступном контексте и файлах не найден. Ниже сохранён scope сценариев исходной спецификации; это план, не восстановленный протокол или индивидуальные PASS."
+    planned_scope:
+      - "Три раздела, selector, no user/empty, create/edit/false, pagination, success + refresh failure."
+      - "Slow network/offline, A -> B -> A во время GET/POST/PATCH, закрытие/возврат, отсутствие чужих данных и повторов."
+      - "Unknown recovery: предупреждение, ручной GET, отдельное подтверждение нового намерения, отсутствие automatic writes."
+      - "Клавиатура/focus, адаптивность/длинный текст, screen reader и регрессии поиска/бронирований."
+    evidence_limit: "Scope плана не доказывает выполнение каждого сценария. Screen reader, полноценная браузерная пагинация, реальные конкурентные изменения и потеря ответа после commit не подтверждены; Offline/abort не доказывают commit или rollback."
+  future_verification:
+    - "Отдельный браузерный протокол адаптивности и нативной клавиатуры/фокуса; фактическая озвучка screen reader."
+    - "Браузерные переходы size=20 при достаточном наборе данных, пустая следующая страница и retry ненулевого offset."
+    - "Отдельные HTTP-сценарии граничных длин, 409/5xx; PostgreSQL concurrency/lost update и потеря ответа после commit."
+    - "Существующие bookings после изменения available и approve WAITING при false — отдельные HTTP-эксперименты при будущем разрешении."
+
+known_limitations:
+  - "HTTP-001..005 подтверждают перечисленные наблюдения реальной цепочки; frontend mocks не доказывают серверные транзакции, commit, rollback или concurrency. Текущий снимок БД не проверялся."
+  - "Смена user через dev selector не защищает API; ItemResponse не содержит ownerId для независимого доказательства принадлежности."
+  - "GET /items не проверяет существование пользователя: 200 [] не является таким подтверждением; статический вывод сохранён."
+  - "OpenAPI неполно описывает ошибки; maxLength/@Size в Gateway отсутствуют. HTTP-граничные длины и реальные 409/5xx не проверены; frontend лимиты не заменяют серверную валидацию."
+  - "Сохранение существующих бронирований и возможность approve WAITING при available=false подтверждены статическим анализом, не отдельным HTTP-экспериментом."
+  - "Общий ручной PASS не содержит отдельного протокола адаптивности/нативной клавиатуры; screen reader и полноценная браузерная pagination не подтверждены."
+  - "Без idempotency key/operation status невозможно надёжно разрешить неизвестный POST; GET не является барьером завершения записи."
+  - "Без @Version/ETag возможны lost updates; sparse PATCH уменьшает ненужный payload, но не гарантирует защиту конкурентных изменений."
+  - "Offset-страницы не являются snapshot: изменения набора извне могут вызвать пропуски/повторы; total отсутствует."
+  - "Нет автоматического обновления изменений из других вкладок/пользователей; серверная истина перечитывается при входе/ручном действии/актуальном success."
+  - "Session unknown metadata теряется при полном reload/закрытии вкладки; production recovery потребовал бы другого контракта."
+  - "Базовые поля nullable по контракту: отсутствие пригодного id ограничивает edit, пустое available не интерпретируется как false."
+
+open_questions:
+  - id: FE-ITEM-OQ-001
+    status: open
+    blocking: false
+    implementation_decision: "Фактически реализованы inline create/edit и true default (ItemForm.tsx), общий ручной PASS получен. Отдельного решения о продуктовой политике default не предоставлено; вопрос не закрыт только по наличию кода."
+    question: "Согласованы ли одна inline create/edit форма и available=true по умолчанию?"
+    minimal_proposal: "Да; boolean редактируется в этой же форме без отдельного toggle."
+  - id: FE-ITEM-OQ-002
+    status: open
+    blocking: false
+    implementation_decision: "Реализованы три поля и ID в owner list без requestId/comments/booking summaries. Это подтверждает scope реализации; отдельное подтверждение достаточности продуктового scope отсутствует."
+    question: "Достаточны ли name/description/available без requestId, comments и booking summaries в первой итерации?"
+    minimal_proposal: "Показывать три поля и ID как вспомогательный идентификатор; не добавлять запросы обогащения."
+  - id: FE-ITEM-OQ-003
+    status: open
+    blocking: false
+    implementation_decision: "textError реализует 255/512 code points и более строгие Unicode whitespace; frontend границы проверены mocks. HTTP границы и согласование backend/OpenAPI ограничений остаются открытыми."
+    question: "Приемлемы ли frontend лимиты 255/512 code points и более строгая проверка Unicode whitespace?"
+    minimal_proposal: "Да, явно обозначить как UI-политику; backend/OpenAPI debt исправлять отдельной задачей."
+  - id: FE-ITEM-OQ-004
+    status: open
+    blocking: false
+    implementation_decision: "Session registry, успешный ручной GET и отдельное подтверждение риска реализованы и покрыты mocks. Это разрешает новое намерение, но не определяет исход старой транзакции; идемпотентность и recovery после reload не решены."
+    question: "Приемлемо ли новое действие после unknown только через ручной GET и отдельное подтверждение риска?"
+    minimal_proposal: "Сохранять warning в рамках сессии; не обещать безопасный retry или разрешение исхода по GET."
+  - id: FE-ITEM-OQ-005
+    status: open
+    blocking: false
+    implementation_decision: "Реализован один GET первой страницы после POST и notice, что новая вещь может быть на другой странице. Автопоиск позиции не добавлен; необходимость иного продуктового поведения отдельно не подтверждена."
+    question: "Нужно ли после POST переходить на страницу новой вещи?"
+    minimal_proposal: "Обновить первую страницу и показать успех; без total и position API не искать созданную вещь обходом всех страниц."
+  - id: FE-ITEM-OQ-006
+    status: resolved_for_completed_integration
+    blocking: false
+    implementation_decision: "Разрешённый HTTP-этап уже выполнен: 26 изменяющих запросов, две созданные вещи userId=3; детали в verification_results.integration. Вопрос разрешён для исторического прогона предоставленным отчётом пользователя; будущие мутации этим не разрешаются."
+    question: "Какие пользователи/данные и изменяющие HTTP-сценарии будут разрешены для будущей интеграционной проверки?"
+    minimal_proposal: "Историческое разрешение реализовано завершённым прогоном; текущая задача разрешает только синхронизацию SDD без HTTP/БД."
+
+verification_policy:
+  allowed_now: "Изменение только specs/frontend/item-management.yaml; read-only сверка исходников/тестов, строгий YAML parser, 32 уникальных AC, whitespace и сравнение SHA-256."
+  not_performed: "В текущей синхронизации не выполняются HTTP, изменения БД, автоматические frontend/backend тесты, lint/build приложения, генерация DTO, установка зависимостей, git add/commit/push и другие изменяющие Git-операции."
+  interpretation: "verified — критерий подтверждён на применимом уровне (статика/mocked frontend/HTTP), без требования экспериментально воспроизводить каждый backend сбой. Общий ручной PASS не превращается в индивидуальный PASS. Смысл given/when/then всех 32 AC сохранён."
+  initial_worktree:
+    branch: feature/frontend
+    status: "До синхронизации: M App.css, App.tsx, itemApi.ts, Item.ts; AM ItemManagementApp.test.tsx, ItemManagement.test.tsx, ItemManagement.tsx; A itemApi.test.ts, ItemForm.test.tsx, ItemForm.tsx и specs/frontend/item-management.yaml. Пути frontend — из source_evidence.frontend."
+    protection: "Существующие staged/unstaged изменения сохраняются. SHA-256 снимок файлов исходного дерева снят до редактирования; сравнение после синхронизации проверяет только изменение этого YAML. Generated/build/node_modules/.git исключены из снимка исходников."
+
+verification_results:
+  provenance: "Числа test/lint/build/diff и HTTP-результаты — последний подтверждённый прогон из сообщения пользователя; manual — отдельное общее пользовательское подтверждение. При синхронизации прочитаны текущие реализации/тесты; приложение не запускалось."
+  frontend_test:
+    command: "npm.cmd test из frontend/"
+    status: passed
+    passed: 268
+    failed: 0
+    skipped: 0
+    previous_tests: 118
+    added_tests: 150
+    prior_tests: "Все прежние 118 тестов проходят по подтверждённому результату пользователя."
+    evidence: "itemApi.test.ts, ItemForm.test.tsx, ItemManagement.test.tsx, ItemManagementApp.test.tsx; существующие search/booking suites."
+    limits: "Vitest + React Testing Library + jsdom, mocked fetch/controlled promises. Не доказательство реальных server transactions, DB concurrency, browser layout, native Tab navigation или screen reader."
+  lint: { command: "npm.cmd run lint из frontend/", status: passed }
+  build: { command: "npm.cmd run build из frontend/", status: passed }
+  prior_diff_check: { command: "git diff --check", status: passed, source: "Последний подтверждённый прогон пользователя." }
+  corrected_defects:
+    regression_tests_added: 4
+    source: "Обнаружены и исправлены на предыдущем этапе; текущая синхронизация код и тесты не меняет."
+    focus:
+      criterion: FE-ITEM-030
+      actual_before: "При закрытии формы во время изменяющего запроса focus терялся: opener мог быть disabled или уже удалён."
+      expected_and_implemented: "После render закрытия useEffect выбирает connected enabled opener либо heading; не фокусирует disabled control."
+      evidence: "ItemManagement.test.tsx: pending create cancel, pending PATCH Escape и параметризованное закрытие после успешных POST/PATCH."
+    duplicate_react_key:
+      actual_before: "Sibling BookingList и ItemManagement имели одинаковый key."
+      expected_and_implemented: "App.tsx: отдельные префиксы bookings: и items:, сохраняющие keyed user lifecycle."
+      evidence: "ItemManagementApp.test.tsx: нет duplicate-key diagnostics без пользователя и при смене пользователей."
+  acceptance:
+    count: 32
+    implemented: 32
+    fully_verified: 29
+    partially_verified: 3
+    unverified: 0
+    fully_verified_ids: "FE-ITEM-001..028, FE-ITEM-032"
+    partially_verified_ids: [FE-ITEM-029, FE-ITEM-030, FE-ITEM-031]
+    automated_scope: "001..028 и 032 полностью на соответствующем mocked frontend уровне; 029 — текст/DOM, 030 — handlers/focus regression, 031 — ARIA DOM частично."
+    manual_evidence: "MANUAL-001 — общий PASS без детализации, поэтому 029/030/031 не повышены до verified. FE-ITEM-007 verified по mocks + HTTP endpoint, полноценная UI pagination в браузере не подтверждена."
+  integration:
+    status: passed_with_limitations
+    source: "Предоставленный пользователем отчёт завершённого контролируемого HTTP-прогона."
+    transport: "Vite proxy -> Gateway -> Server -> PostgreSQL; все функциональные запросы через localhost:5173."
+    mutations:
+      total: 26
+      post_items: { total: 11, successful: 2, rejected: 9 }
+      patch_items: { total: 14, successful: 7, rejected: 7, successful_no_op: 2 }
+      post_bookings: { total: 1, successful: 0, rejected: 1 }
+      no_op: "Два успешных PATCH с null и {}; они включены в 7 успешных, а не добавлены к 26."
+    HTTP-001:
+      result: PASS
+      criteria: [FE-ITEM-002, FE-ITEM-003, FE-ITEM-004, FE-ITEM-007, FE-ITEM-019]
+      summary: "Получение owner list, изоляция пользователей, id ASC, точная offset-пагинация и пустая страница."
+      limits: "Не доказывает UI activation, loading, size=20 переходы в браузере или существование пользователя."
+    HTTP-002:
+      result: PASS
+      criteria: [FE-ITEM-010, FE-ITEM-011, FE-ITEM-021, FE-ITEM-029]
+      summary: "Создание доступной и недоступной вещи, совместимость наблюдаемых DTO; UTF-8, кириллица, emoji, пробелы/переносы."
+      limits: "Граничные длины HTTP не проверены; UI focus, одиночность submit и refresh callbacks проверены отдельно mocks."
+    HTTP-003:
+      result: PASS
+      criteria: [FE-ITEM-012, FE-ITEM-013, FE-ITEM-014, FE-ITEM-022, FE-ITEM-028, FE-ITEM-029]
+      summary: "Partial update, сохранение неизменённых бизнес-полей, null/omitted/false/{}, no-op и совместимые DTO."
+      limits: "Принятие {} backend не отменяет frontend запрет no-op submit; concurrency/lost update и UI refresh не доказаны HTTP."
+    HTTP-004:
+      result: PASS
+      criteria: [FE-ITEM-005, FE-ITEM-019, FE-ITEM-024]
+      summary: "Реальные HTTP 400/403/404, принадлежность вещи владельцу и неоднородные error bodies."
+      limits: "Не предоставлены отдельные результаты каждого error payload; 409/5xx через HTTP не проверены. UI handling/retry — mocks."
+    HTTP-005:
+      result: PASS
+      criteria: [FE-ITEM-028, FE-ITEM-032]
+      summary: "Изменение результатов поиска при смене available и запрет нового бронирования недоступной вещи."
+      limits: "Сохранение существующих bookings и approve WAITING при available=false проверены только чтением кода; отдельного HTTP-сценария нет."
+    historical_data:
+      owner_user_id: 3
+      created_item_ids: [3, 4]
+      availability_at_http_completion: { item_3: true, item_4: false }
+      interpretation: "Это состояние на момент завершения HTTP-прогона, не гарантия текущей БД после ручного тестирования. Ручные ID и итоговые значения не предоставлены; текущие данные не запрашивались."
+      preserved: "Исходные пользователи, ранее существовавшие вещи и бронирования в рамках HTTP-интеграции не изменены."
+    defects: "Новых функциональных дефектов не обнаружено по предоставленному отчёту."
+  manual_browser:
+    id: MANUAL-001
+    status: passed_user_reported
+    source: "Пользователь: «ручное тестирование прошло успешно»."
+    granularity: "Общий результат; детализированный отчёт по сценариям не предоставлен. Нет сведений о браузере, screen reader, ручных IDs и финальном состоянии БД."
+    checklist: "См. test_scenarios.manual_browser: доступен scope первоначального плана, ранее подготовленный подробный чек-лист не восстановлен."
+    not_verified: "Индивидуальные responsive/native-keyboard результаты, screen reader, полноценная браузерная pagination, реальные concurrent changes и response loss после commit."
+  remaining_verification:
+    responsive_layout_individual_report: NOT_VERIFIED
+    native_keyboard_individual_report: NOT_VERIFIED
+    screen_reader_announcements: NOT_VERIFIED
+    browser_full_pagination: NOT_VERIFIED
+    http_boundary_lengths: NOT_VERIFIED
+    http_409_and_5xx: NOT_VERIFIED
+    postgres_concurrency_and_lost_update: NOT_VERIFIED
+    response_loss_after_commit: NOT_VERIFIED
+    existing_bookings_after_availability_change_http: NOT_VERIFIED
+    approval_waiting_while_unavailable_http: NOT_VERIFIED
+    cross_reload_recovery: "Не реализовано: session registry теряется; неизвестность прежнего запроса после reload не восстанавливается."

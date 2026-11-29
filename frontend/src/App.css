@@ -1,0 +1,384 @@
+.header {
+  background-color: white;
+  padding: 20px 32px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.header h1 {
+  margin: 0;
+  color: #2563eb;
+}
+
+.catalog {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 32px;
+}
+
+.user-selection {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px 32px 0;
+}
+
+.user-selector label,
+.user-selector select {
+  display: block;
+}
+
+.user-selector label {
+  margin-bottom: 8px;
+  font-weight: bold;
+}
+
+.user-selector select {
+  min-width: min(100%, 320px);
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background-color: white;
+  color: #1e293b;
+  font: inherit;
+}
+
+.item-card {
+  max-width: 340px;
+  background-color: white;
+  padding: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.item-card h3 {
+  margin-top: 0;
+  font-size: 22px;
+}
+
+.available {
+  color: #16a34a;
+  font-weight: bold;
+}
+
+.unavailable {
+  color: #dc2626;
+  font-weight: bold;
+}
+
+.booking-button {
+  width: 100%;
+  padding: 12px;
+  background-color: #2563eb;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.booking-button:hover:not(:disabled) {
+  background-color: #1d4ed8;
+}
+
+.booking-button:disabled {
+  background-color: #cbd5e1;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.items-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 20px;
+}
+
+.items-grid .item-card {
+  max-width: none;
+}
+
+.search-input {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  padding: 12px 16px;
+  margin-bottom: 24px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background-color: white;
+  color: #1e293b;
+  font: inherit;
+}
+
+.search-input:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.booking-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background-color: rgba(15, 23, 42, 0.55);
+}
+
+.booking-dialog {
+  width: min(100%, 480px);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 24px;
+  border-radius: 12px;
+  background-color: white;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.3);
+}
+
+.booking-dialog h2 {
+  margin-top: 0;
+}
+
+.booking-dialog label,
+.booking-dialog input {
+  display: block;
+  width: 100%;
+}
+
+.booking-dialog label {
+  margin: 16px 0 6px;
+  font-weight: bold;
+}
+
+.booking-dialog input {
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  color: #1e293b;
+  font: inherit;
+}
+
+.booking-dialog input:focus,
+.booking-dialog button:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.booking-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.booking-actions button {
+  padding: 10px 14px;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.booking-actions button:first-child {
+  background-color: #2563eb;
+  color: white;
+}
+
+.booking-actions button:disabled {
+  border-color: #cbd5e1;
+  background-color: #cbd5e1;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.booking-success {
+  margin-top: 16px;
+  color: #166534;
+}
+
+.booking-notice {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 20;
+  max-width: min(420px, calc(100% - 40px));
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  background-color: #fffbeb;
+  color: #92400e;
+}
+.view-controls,
+.booking-list {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px 32px;
+}
+
+.view-controls,
+.booking-list-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.view-controls button,
+.booking-list button,
+.booking-list select {
+  padding: 10px 14px;
+  border: 1px solid #64748b;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.view-controls button[aria-pressed="true"] {
+  background: #2563eb;
+  color: white;
+}
+
+.view-controls button:focus-visible,
+.booking-list :is(button, select):focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
+}
+
+.booking-rows {
+  list-style: none;
+  padding: 0;
+}
+
+.booking-rows li {
+  margin: 16px 0;
+  padding: 20px;
+  background: white;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.booking-rows dt {
+  font-weight: bold;
+}
+
+.booking-rows dd {
+  margin: 4px 0 12px;
+}
+
+.booking-decision {
+  margin-block: 12px;
+  padding: 12px;
+  border-left: 3px solid #64748b;
+  overflow-wrap: anywhere;
+}
+
+.booking-list button:disabled {
+  cursor: not-allowed;
+}
+
+.booking-list h2:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 4px;
+}
+
+@media (max-width: 600px) {
+  .booking-list { padding: 16px; }
+  .booking-list-controls select { max-width: 100%; }
+  .booking-rows li { padding: 12px; }
+}
+
+.item-management {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px 32px;
+}
+
+.item-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-block: 16px;
+}
+
+.item-management :is(button, input, textarea, select) {
+  padding: 10px 14px;
+  border: 1px solid #64748b;
+  border-radius: 8px;
+  color: #1e293b;
+  background: white;
+  font: inherit;
+}
+
+.item-management button {
+  cursor: pointer;
+}
+
+.item-management :disabled {
+  cursor: not-allowed;
+  color: #64748b;
+  background-color: #e2e8f0;
+}
+
+.item-management :is(button, input, textarea, select):focus-visible,
+.item-management :is(h2, h3):focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
+}
+
+.item-form {
+  max-width: 640px;
+  margin-block: 24px;
+  padding: 24px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: white;
+}
+
+.item-form label {
+  display: block;
+  margin: 16px 0 6px;
+  font-weight: bold;
+}
+
+.item-form :is(input, textarea, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.item-form textarea {
+  resize: vertical;
+}
+
+.item-form [aria-invalid="true"] {
+  border-color: #dc2626;
+}
+
+.item-management [role="alert"] {
+  color: #9f1239;
+}
+
+.item-recovery {
+  margin-block: 16px;
+  padding: 16px;
+  border: 1px solid #d97706;
+  border-radius: 8px;
+  background: #fffbeb;
+}
+
+.item-recovery button {
+  margin: 6px 12px 6px 0;
+}
+
+.item-management,
+.owner-item,
+.item-form {
+  overflow-wrap: anywhere;
+}
+
+.owner-item :is(h3, p) {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 600px) {
+  .item-management { padding: 16px; }
+  .item-form { padding: 16px; }
+  .item-management button { max-width: 100%; white-space: normal; }
+}

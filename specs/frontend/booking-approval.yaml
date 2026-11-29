@@ -1,0 +1,715 @@
+application: frontend
+feature: booking_approval
+status: implemented
+implementation_status: implemented
+verification_status: verified_with_limitations
+
+purpose:
+  summary: "Подтверждение и отклонение бронирований владельцем вещи в существующем React frontend."
+  scope:
+    in:
+      - "Действия владельца для WAITING, независимое состояние по bookingId, серверное обновление списка."
+      - "Ошибки, неопределённый результат PATCH, смена контекста, accessibility и будущие проверки."
+    out:
+      - "Изменение Java backend, OpenAPI, других спецификаций, схемы или данных БД."
+      - "Отмена, редактирование, массовое решение, новые фильтры, optimistic update, polling и push."
+      - "Новые зависимости, архитектурные слои, production-аутентификация, автоматический retry PATCH."
+      - "Исправление backend и реальные изменяющие HTTP-запросы в рамках реализации frontend."
+  decision_status: "confirmed_backend описывает прочитанный код. Frontend реализован по согласованной SDD; ключи proposed_* сохранены для трассировки. Для каждого критерия разделены код, автоматические и HTTP-доказательства. Ручной этап подтверждён пользователем в целом без протокола отдельных сценариев; это не снимает ограничения."
+
+dependencies:
+  system: specs/system.yaml
+  domain: specs/domains/bookings.yaml
+  openapi: specs/openapi/bookings.yaml
+  list: specs/frontend/booking-list.yaml
+  creation: specs/frontend/booking-creation.yaml
+  user_selection: specs/frontend/user-selection.yaml
+  compatibility: "Расширить read-only список отдельной функцией решения; не изменять контракты просмотра и создания. Старое исключение approve/reject из scope booking-list относится к предыдущей итерации."
+
+source_evidence:
+  gateway:
+    controller: "gateway/src/main/java/ru/practicum/shareit/booking/BookingController.java: update, getBookingById, getBookingsOwner"
+    client: "gateway/src/main/java/ru/practicum/shareit/booking/BookingClient.java: approve, getById, getAllByStateForOwner"
+    forwarding: "gateway/src/main/java/ru/practicum/shareit/client/BaseClient.java: patch, makeAndSendRequest, defaultHeaders"
+    errors: "gateway/src/main/java/ru/practicum/shareit/exception/ErrorHandler.java; ErrorResponse.java"
+  server:
+    controller: "server/src/main/java/ru/practicum/shareit/booking/BookingController.java: update, getBookingById"
+    service: "server/src/main/java/ru/practicum/shareit/booking/BookingServiceImpl.java: approve, getById, getAllByStateForOwner"
+    repository: "server/src/main/java/ru/practicum/shareit/booking/BookingRepository.java: findByIdForUpdate, findAllByItemOwnerIdAndStatusOrderByStartDesc"
+    entity: server/src/main/java/ru/practicum/shareit/booking/Booking.java
+    mapper: "server/src/main/java/ru/practicum/shareit/booking/BookingMapper.java: toDto"
+    status: server/src/main/java/ru/practicum/shareit/booking/Status.java
+    query_states: "gateway/src/main/java/ru/practicum/shareit/booking/dto/RequestBookingStatus.java; server/src/main/java/ru/practicum/shareit/booking/dto/RequestBookingStatus.java"
+    errors: "server/src/main/java/ru/practicum/shareit/exception/CustomExceptionHandler.java: validationHandle, notFoundHandle; ValidationException.java; NotFoundException.java"
+  generated:
+    directory: api-contract/build/generated/openapi-bookings/src/main/java/ru/practicum/shareit/generated/booking/dto
+    inspected: [BookingResponse, BookingResponseItem, BookingResponseUser, BookingStatus]
+    policy: "Существующий output прочитан, не перегенерирован и не изменён; source of truth — OpenAPI."
+  backend_tests:
+    service: "server/src/test/java/ru/practicum/shareit/booking/BookingServiceTest.java: approveTest, approveTest_ByNotOwner, approveTest_ForNotWaitingBooking"
+    server_controller: "server/src/test/java/ru/practicum/shareit/booking/BookingControllerTest.java: approveTest"
+    gateway_controller: "gateway/src/test/java/ru/practicum/shareit/booking/BookingControllerTest.java: updateShouldForwardApprovalAndReturnClientResponse, updateShouldRejectMissingApproved"
+    gateway_client: "gateway/src/test/java/ru/practicum/shareit/booking/BookingClientTest.java: approveShouldSendApprovedQueryParameter"
+    repository: server/src/test/java/ru/practicum/shareit/booking/BookingRepositoryTest.java
+    generated_contract: gateway/src/test/java/ru/practicum/shareit/booking/dto/GeneratedBookingRecordsTest.java
+    handler: server/src/test/java/ru/practicum/shareit/exception/CustomExceptionHandlerTest.java
+  frontend:
+    app: "frontend/src/App.tsx: selectedUserId, handleUserSelect, bookingsRefresh, bookingDecisions, BookingDialog.onSuccess"
+    list: "frontend/src/components/BookingList.tsx: BookingList, BookingResults, Query, change, decide, reconcile, refreshList, loaded"
+    dialog: "frontend/src/components/BookingDialog.tsx: handleSubmit, requestCycle, inFlight, cleanup"
+    api: "frontend/src/api/bookingApi.ts: getBookings, createBooking, decideBooking, getBookingById, parseBookingResponse, BookingHttpError, BookingResponseError"
+    types: frontend/src/types/Booking.ts
+    user_selector: frontend/src/components/UserSelector.tsx
+    proxy: frontend/vite.config.ts
+    approval_tests: frontend/src/components/BookingApproval.test.tsx
+    api_tests: frontend/src/api/bookingApi.test.ts
+  build: [build.gradle, server/build.gradle, gateway/build.gradle, api-contract/build.gradle, gradle/wrapper/gradle-wrapper.properties, frontend/package.json]
+
+confirmed_current_state:
+  baseline: "Java 21, Spring Boot 3.5.6, Gradle Wrapper 8.14.6, OpenAPI Generator 7.27.0. Указание Gradle 8.5 в AGENTS.md устарело."
+  managed_versions: "Локальный spring-boot-dependencies 3.5.6 BOM задаёт Spring Framework 6.2.11 и Hibernate 6.6.29.Final; это managed versions, не проверка запущенного runtime."
+  database: "Runtime PostgreSQL; Compose указывает postgres:13.7-alpine. На HTTP-этапе подтверждён локальный Compose-контейнер postgres:13.7-alpine и соединение server -> db; SQL-версия, isolation и lock timeout не измерялись. Тестовый substitute — H2."
+  frontend: "package.json: React ^19.3.1, TypeScript ~6.0.3, Vite ^8.3.6, Vitest ^5.1.1; Testing Library и jsdom уже заявлены."
+  implemented: "App выбирает пользователя и раздел search/bookings; BookingList показывает own/owner и реализует decide/reconcile. BookingDialog и POST остаются независимыми. bookingApi содержит PATCH решения и GET по id."
+  lifecycle: "App задаёт BookingList key по userId и хранит session Map bookingDecisions. Живые операции/ref guards/controllers находятся в BookingList выше BookingResults, key которого зависит от userId/query.revision. Смена запроса/скрытие размонтирует результаты, но не теряет guard. Смена пользователя размонтирует BookingList, abort ожидания и сохраняет неопределённость в registry исходного пользователя."
+  routing: "Vite уже проксирует /bookings, включая PATCH и GET по id, на gateway:8080 без rewrite."
+  security: "Dev selector только задаёт X-Sharer-User-Id, не удостоверяет личность; UI-ограничения не заменяют серверную проверку владельца."
+
+confirmed_backend:
+  decision_request:
+    method: PATCH
+    path: /bookings/{bookingId}
+    target: gateway
+    parameters:
+      bookingId: { in: path, required: true, type: int64, backend_type: Long }
+      approved: { in: query, required: true, type: boolean, frontend_values: ["true", "false"] }
+    headers:
+      X-Sharer-User-Id: { required: true, type: int64, backend_type: Long, frontend_value: "String(selectedUserId)" }
+    body: none
+    media: "Frontend может отправлять Accept: application/json; Content-Type для пустого body не обязателен. BaseClient на hop gateway -> server ставит Accept и Content-Type application/json."
+    forwarding: "BookingClient.approve -> BaseClient.patch('/' + bookingId + '?approved={approved}', userId, parameters, null)."
+    id_constraints: "Контроллеры не задают @Positive для bookingId/userId. Frontend использует только Number.isSafeInteger ID, полученные из актуальных данных; null/отсутствующий ID не отправляется."
+  decision_response:
+    http_status: 200
+    media_type: application/json
+    schema: "specs/openapi/bookings.yaml#/components/schemas/BookingResponse"
+    shape: "Объект BookingResponse, не boolean, не envelope; поля approved в DTO нет."
+    fields:
+      id: "optional nullable int64 -> number | null"
+      start: "optional nullable LocalDateTime -> ISO local date-time string без offset/Z"
+      end: "optional nullable LocalDateTime -> ISO local date-time string без offset/Z"
+      status: "optional nullable BookingStatus"
+      booker: "optional nullable object, id optional nullable int64"
+      item: "optional nullable object, id optional nullable int64, name optional nullable string"
+    example: '{"id":9,"start":"2030-01-02T10:00:00","end":"2030-01-02T11:00:00","status":"APPROVED","booker":{"id":3},"item":{"id":7,"name":"Дрель"}}'
+    mapper: "BookingMapper.toDto обычно заполняет поля; nullable OpenAPI и generated records всё равно соблюдать. ownerId отсутствует."
+  status_and_filter:
+    booking_status: [WAITING, APPROVED, REJECTED, CANCELED]
+    entity_status: "Status имеет те же имена; mapper использует BookingStatus.valueOf(status.name())."
+    list_query_state: [ALL, CURRENT, PAST, FUTURE, WAITING, REJECTED]
+    distinction: "APPROVED/CANCELED — значения BookingStatus, но не фильтры списка; временные фильтры не ограничены APPROVED."
+  reconciliation_get:
+    method: GET
+    path: /bookings/{bookingId}
+    headers: "X-Sharer-User-Id исходного владельца, обязательный Long."
+    body: none
+    success: "200 BookingResponse; доступен существующему booker или owner. Нет booking/user или запрос чужого пользователя — 404."
+  owner_list_refresh:
+    method: GET
+    path: /bookings/owner
+    headers: "X-Sharer-User-Id текущего выбранного пользователя."
+    query: "state из шести фильтров, from — абсолютный offset >=0, size >=1; frontend size=20."
+    response: "200 BookingResponse[], без total/hasNext; start DESC без вторичного порядка."
+  failures:
+    statuses:
+      - { http_status: 400, condition: "Booking.status != WAITING", exception: ValidationException, text: "Вещь не ожидает подтверждения" }
+      - { http_status: 404, condition: "Бронирование отсутствует", exception: NotFoundException, text: "Бронирование не найдено" }
+      - { http_status: 404, condition: "Пользователь отсутствует при существующем бронировании", exception: NotFoundException, text: "Пользователь не найден" }
+      - { http_status: 404, condition: "Существующий пользователь не владелец вещи", exception: NotFoundException, text: "Подтверждение доступно только для владельца вещи" }
+      - { http_status: 400, condition: "Нет обязательного header/approved либо некорректное преобразование header/path/query", exception: "Spring MVC binding/required parameter failure" }
+    error_shapes:
+      server_business: '{"message":"HttpStatus.BAD_REQUEST или HttpStatus.NOT_FOUND","error":"Текст исключения","localDateTime":"yyyy-MM-dd HH:mm:ss"}'
+      gateway_custom: '{"error":"Текст исключения"} для исключений, покрытых ErrorHandler; не универсальная схема binding errors.'
+      proxy: "BaseClient возвращает status и bytes error body server; единый JSON/Content-Type для всех ошибок не гарантирован."
+      framework_and_infrastructure: "Формат не закреплён OpenAPI, возможен non-JSON или пустой body. OpenAPI перечисляет только 200."
+    qualifications:
+      - "Для этой операции код не подтверждает бизнес-ответы 403 или 409. Handlers таких статусов для других исключений не делают их частью approval-контракта."
+      - "Lock timeout/deadlock и инфраструктурные failures обрабатываются как общий HTTP failure; конкретный status и body не подтверждены."
+
+business_rules:
+  - id: FE-BAPP-BR-001
+    rule: "Только существующий пользователь, совпадающий с Booking.item.owner.id, может принять решение; арендатор не имеет этого права."
+    domain_refs: [BOOK-008, BOOK-012]
+  - id: FE-BAPP-BR-002
+    rule: "Только WAITING -> APPROVED при approved=true или WAITING -> REJECTED при approved=false."
+    domain_refs: [BOOK-009, BOOK-010]
+  - id: FE-BAPP-BR-003
+    rule: "Из APPROVED, REJECTED, CANCELED переходов через endpoint решения нет. Повтор того же решения и противоположное решение после успеха возвращают 400, не idempotent success."
+  - id: FE-BAPP-BR-004
+    rule: "Порядок проверок: booking с блокировкой, существование user, принадлежность вещи, WAITING; если отсутствуют оба, первой выявляется ошибка booking."
+  - id: FE-BAPP-BR-005
+    rule: "approve не проверяет start/end относительно now, item.available или пересечения; не меняет available и другие bookings. Не добавлять соответствующие UI-запреты."
+  - id: FE-BAPP-BR-006
+    rule: "Истина о статусе находится на server; owner-list задаёт контекст роли, DTO не содержит ownerId."
+
+backend_transactions_and_concurrency:
+  entry: "Server BookingController.update вызывает внедрённый BookingService.approve; обычный внешний вызов Spring service proxy, self-invocation на этом пути нет."
+  boundary: "BookingServiceImpl.approve помечен @Transactional без readOnly, propagation/isolation/timeout overrides. Gateway не входит в эту DB-транзакцию."
+  defaults_and_unknown: "Ожидается стандартный JPA transaction manager Spring Boot, REQUIRED и DEFAULT; custom manager/isolation для операции не найден. Фактическую DB isolation не измеряли; READ COMMITTED — предположение о стандартной PostgreSQL настройке."
+  sequence:
+    - "Начало service transaction; findByIdForUpdate выполняет JPQL SELECT b WHERE b.id=:bookingId с @Lock(PESSIMISTIC_WRITE)."
+    - "Получение user, проверка owner и WAITING выполняются после блокирующего чтения."
+    - "setStatus, bookingRepository.save, mapper. Entity управляется persistence context; save не означает немедленный commit."
+    - "Flush/commit при завершении service proxy; блокировка удерживается до commit/rollback. Ответ controller следует после успешного возврата proxy."
+  rollback: "NotFoundException/ValidationException — RuntimeException; выход с ними вызывает стандартный rollback, внутри approve исключения не подавляются. Ошибка commit также не равна успешному HTTP-результату."
+  mechanisms:
+    version: "@Version в Booking отсутствует."
+    pessimistic_lock: "Присутствует PESSIMISTIC_WRITE в BookingRepository.findByIdForUpdate, реально вызываемом approve."
+    conditional_update: "UPDATE ... WHERE status=WAITING с проверкой количества строк отсутствует."
+  previous_race:
+    status: mitigated_in_current_code
+    finding: "Ранее описанный read-WAITING/check/write race не подтверждается текущим путём approve: оба решения используют блокирующее чтение внутри транзакции. Отсутствие @Version само по себе здесь не доказывает race."
+    expected_timeline:
+      - "T1 блокирует booking и читает WAITING. T2 для того же booking ждёт блокировку."
+      - "T1 сохраняет APPROVED либо REJECTED и commit. При обычной READ COMMITTED T2 после ожидания читает обновлённый статус и получает ValidationException/400."
+      - "При rollback T1 T2 может прочитать WAITING и выполнить решение. При иной isolation/ошибке lock возможен иной failure, а не гарантированно 400."
+    counterfactual: "Без блокирующего чтения T1/T2 могли бы прочитать WAITING, оба вернуть успех и перезаписать решение. Это объяснение прежнего риска, не наблюдённый результат текущего кода."
+    experimental_status: "Конкурентный PostgreSQL-тест не найден и не запускался; SQL, ожидание lock и порядок HTTP-ответов экспериментально не подтверждены. Mockito не доказывает DB locking."
+  remaining_risks:
+    - "Ожидание блокировки/timeout/deadlock не имеет специального HTTP-контракта; UI не должен рассчитывать на 409."
+    - "Защита относится к решениям одной Booking через approve, не ко всем возможным writers и не к пересекающимся bookings одной вещи."
+    - "Потеря ответа после commit оставляет клиенту неизвестный результат независимо от блокировки. Повтор после commit получает 400."
+  recommendations:
+    - "Сохранить текущий lock и подтвердить отдельным PostgreSQL-тестом с двумя независимыми service transactions, синхронизацией и финальным чтением."
+    - "В отдельной backend-задаче определить lock timeout/error semantics. Не менять backend в этой итерации."
+    - "При будущем отказе от lock рассмотреть atomic conditional update с affected-row check или @Version и явной обработкой конфликта; сейчас дополнительный механизм не требуется для устранённого сценария."
+  frontend_blocker: false
+  assessment: "Текущий контракт достаточен для frontend. Непроверенная runtime-конкурентность и неизвестные lock failures — ограничения будущей интеграционной проверки, не основание блокировать UI или объявлять backend неисправным."
+
+proposed_ui:
+  placement: "В существующей строке BookingList режима owner ('Заявки на мои вещи'); отдельный dialog подтверждения не требуется."
+  actions:
+    labels: ["Подтвердить", "Отклонить"]
+    visibility: "Только активный owner-раздел, выбранный пользователь, status строго WAITING и пригодный безопасный integer bookingId. В own ('Мои бронирования') действий нет."
+    nullable_data: "При null/отсутствующем status или id действий нет; не подставлять WAITING. Повторяющийся id не создаёт независимые операции: все его отображения используют один guard."
+    eligibility: "Пригодность проверять повторно в handler по текущему user/context/status, не только через disabled."
+    submitting: "Оба действия одного bookingId disabled; текст 'Подтверждение…' или 'Отклонение…', aria-busy на строке. Другие WAITING остаются доступны."
+  architecture: "bookingApi расширен decideBooking/getBookingById с существующим nullable-aware parser; BookingHttpError принимает название операции. Использованы React state/refs в App и BookingList, без store/service layer и зависимостей."
+  state_ownership: "App владеет стабильной session Map<number, Map<number, BookingDecision>> через useState; это только recovery metadata. BookingList держит живые operations state/ref и AbortController по id. Обновление ref синхронно предшествует setState, registry переживает A -> B -> A. Типы объявлены в types/Booking.ts. localStorage и перенос чужих результатов отсутствуют."
+  success: "После актуального 200 и валидного DTO объявить 'Бронирование #id подтверждено/отклонено'; не добавлять или менять строки оптимистически. Запрет повторной операции сохраняется до согласования с GET."
+  refresh:
+    policy: "После успеха инвалидировать более ранний list GET, выполнить новый GET текущего owner-list с теми же state/from/size. Не использовать creation-refresh, сбрасывающий from=0, для approval."
+    waiting_filter: "При WAITING обработанная запись исчезает только по серверному ответу; показать успех вне исчезающей строки. Не менять фильтр автоматически."
+    empty_page: "Если GET вернул [] на from>0, сохранить текущий offset, показать 'На этой странице бронирований нет', доступные 'Назад' и 'Обновить'. Не запускать автоматический откат/цикл refetch. На from=0 показать отсутствие записей по фильтру. Это сохраняет политику booking-list.yaml."
+    failure: "Успех PATCH не отменяется ошибкой GET: показать отдельно 'Решение сохранено, список не удалось обновить' и retry только GET. Не возвращать доступность старых действий до свежего чтения."
+    concurrent_operations: "Каждый завершённый PATCH инвалидирует GET, начатые до него; применять только последний актуальный list generation. Допустимо объединить ожидающие refresh, если результирующий GET начат после соответствующих успехов. Pending другой строки не сбрасывается refresh/remount."
+  context_changes:
+    filter_mode_page_view: "Переключения разрешены. Старый list GET abort/invalidate; PATCH продолжает ожидание с исходными snapshot. Ответ PATCH не подставляется в строки: refresh читает текущий контекст с его mode/state/from. Success/бизнес-ошибка отображаются только в исходном контексте. Unknown-outcome notice и Проверить состояние доступны во всех owner-контекстах того же пользователя, чтобы смена фильтра не лишала способа уточнения. При входе в owner-контекст выполняется один уточняющий GET для unresolved операций; завершение GET не запускает новый цикл."
+    user_change: "Инвалидировать presentation generation, убрать старые сообщения/строки, не подменять header активного PATCH. Его snapshot userId неизменен. Результат A не меняет данные, сообщения, loading или refresh B. При возврате A выполнить свежий GET, guard активного/неуточнённого решения A не терять."
+    unmount_results: "Размонтирование BookingResults отменяет только его GET и подписку на отображение; registry не теряет pending PATCH."
+    unmount_app: "Инвалидировать все callbacks и abort клиентское ожидание; не выполнять setState после unmount и не заявлять об отмене серверной операции. При новом открытии всегда загружать данные с сервера."
+  accessibility:
+    - "Native button type=button, доступные имена включают действие и номер/контекст вещи; Enter/Space активируют, Tab/Shift+Tab следуют DOM. Видимый focus и текст статуса, не только цвет."
+    - "Pending через aria-busy и role=status/aria-live=polite; ошибка через role=alert, сообщение связано со строкой через aria-describedby."
+    - "Сообщение успеха/неопределённости находится вне удаляемой WAITING-строки. Не перехватывать focus при чужом завершении."
+    - "Если refresh удалил строку с текущим focus, перевести focus на стабильный заголовок результатов (tabIndex=-1) после обновления; не перемещать focus, уже переведённый пользователем в другой control."
+
+proposed_state_model:
+  identity: "operation=(keyed user lifetime, bookingId, уникальный AbortController identity, approved snapshot); presentation=(mode,state,from,query.revision). Controller identity заменяет отдельный operationId. Новый keyed BookingResults с cleanup current=false/abort задаёт generation GET. A -> B -> A не восстанавливает актуальность старого callback."
+  runtime_mapping: "idle — отсутствие registry entry либо phase=retryable; success_refreshing — saved; rejected_refreshing — rejected; outcome_unknown — unknown; reconciling — checking=true с сохранением причины. settled сохраняет итоговое сообщение. resolution хранит результат GET отдельно от исходного сообщения PATCH."
+  states:
+    idle: "Нет активного решения; наличие кнопок определяется последним актуальным серверным WAITING."
+    submitting: "Guard установлен синхронно в ref до await и setState; PATCH выполняется, обе кнопки недоступны."
+    success_refreshing: "HTTP 200 и валидный DTO; показан успех, ожидается серверное обновление, повтор запрещён."
+    rejected_refreshing: "HTTP 400/404: показать отказ и уточнить актуальность через GET; автоматически PATCH не повторять."
+    outcome_unknown: "Network/timeout/abort активного ожидания, подозрительный success body или инфраструктурный failure; исход не установлен, обе мутации заблокированы."
+    reconciling: "GET по bookingId и обновление актуального списка; это чтение, не повтор решения."
+    settled: "GET подтвердил терминальный статус или отсутствие доступа; действий нет."
+  transitions:
+    - { from: idle, event: "Допустимый клик", to: submitting }
+    - { from: submitting, event: "Повторный клик по любому из двух действий", to: submitting, effect: "Не отправлять второй PATCH" }
+    - { from: submitting, event: "200 и совместимый DTO", to: success_refreshing }
+    - { from: submitting, event: "400/404", to: rejected_refreshing }
+    - { from: submitting, event: "Неопределённый результат", to: outcome_unknown }
+    - { from: outcome_unknown, event: "Автоматический однократный либо ручной GET", to: reconciling }
+    - { from: reconciling, event: "GET показывает APPROVED/REJECTED/CANCELED", to: settled }
+    - { from: reconciling, event: "GET показывает WAITING после неопределённого PATCH", to: outcome_unknown, effect: "Показать наблюдённый WAITING; это не доказательство завершения исходного PATCH" }
+    - { from: rejected_refreshing, event: "GET валидно показывает WAITING после определённого отказа", to: idle, effect: "Разрешено новое явное действие, не auto-retry" }
+    - { from: success_refreshing, event: "Актуальный GET применён", to: settled }
+  stale_callbacks: "До success/error/finally проверяются mounted, signal.aborted и совпадение requests.get(id) с исходным controller. Keyed lifetime изолирует пользователей; старый finally не удаляет новый request. GET может перевести saved -> settled только для того же snapshot операции, который существовал при начале этого GET."
+
+request_reliability:
+  abort: "AbortController прекращает клиентское ожидание/чтение ответа. PATCH уже мог дойти до gateway/server и commit; abort не гарантирует cancel или rollback."
+  no_automatic_mutation_retry: "Не повторять PATCH при network/timeout/5xx/abort/invalid JSON и не посылать противоположное решение для компенсации. Нет idempotency key и гарантированного exactly-once API."
+  reconciliation:
+    - "При неопределённом исходе и актуальном пользователе выполнить один GET /bookings/{bookingId} с исходным userId, затем обновить текущий список. При неактивном контексте отложить чтение до возврата."
+    - "Список с фильтром WAITING не заменяет GET по id: исчезновение записи может означать другое решение, страницу или отсутствие доступа."
+    - "При терминальном статусе показать именно полученный статус, без утверждения, что его установил этот клиент. Отличающийся от намерения результат может быть решением другого клиента."
+    - "GET 404 означает отсутствие/недоступность, не доказательство отмены PATCH; убрать действия и обновить список. Не раскрывать неподтверждённую причину."
+    - "GET failure или nullable status оставляет outcome_unknown и кнопку 'Проверить состояние' для GET. Не делать бесконечный polling."
+    - "Ранний GET может увидеть WAITING до завершения PATCH. В этой итерации сохранять блокировку после неопределённого исхода, пока GET не подтвердит терминальный статус; безопасное снятие блокировки при устойчивом WAITING остаётся открытым вопросом."
+  scope_of_guards: "Ref/state предотвращают повторный клик в текущем frontend-сеансе. Они не сериализуют другие вкладки/клиенты: это задача backend lock и проверок. GET — снимок, не гарантия отсутствия будущего изменения."
+
+error_handling:
+  http_400: "Не удалось изменить статус: бронирование уже могло быть обработано или запрос некорректен (HTTP 400). Не выдавать любой 400 за доказанный статусный конфликт; уточнить GET."
+  http_404: "Бронирование или пользователь не найдены либо решение недоступно этому пользователю (HTTP 404). Не заменять на 403."
+  other_http: "Не удалось изменить статус (HTTP <status>). Не зависеть от error JSON; инфраструктурные 5xx считать потенциально неопределённым исходом и уточнять GET. Неизвестный non-2xx не превращать в успех."
+  network: "Не удалось подтвердить результат. Статус мог измениться на сервере; проверьте состояние. Автоматического повтора PATCH нет."
+  response_validation: "Разбирать 200 как unknown существующими nullable-aware правилами; optional/null допустимы. Неверный JSON/shape/enum или явно другой id/противоречащий ожидаемому status — подозрительный ответ, перейти к GET без optimistic update. Отсутствие id/status само по себе не нарушает DTO и требует серверного refresh."
+  refresh_failure: "Отдельная ошибка чтения; сохранять подтверждённый успех операции, показывать retry GET и не оживлять старые WAITING-действия."
+  aborted_stale: "Cleanup старого presentation не показывает AbortError новому контексту; незавершённая мутация сохраняет отметку неопределённости исходного пользователя."
+
+acceptance_criteria:
+  - id: FE-BAPP-001
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: BookingResults: owner/WAITING/safe id"
+      automated: "BookingApproval.test.tsx: FE-BAPP-001..003: только owner WAITING с пригодным id, без запретов по датам"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Owner-list содержит WAITING с безопасным bookingId"
+    when: "Строка отображается"
+    then: "Есть Подтвердить и Отклонить; даты и available не добавляют отсутствующих в backend запретов."
+  - id: FE-BAPP-002
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: BookingResults: условный booking-actions"
+      automated: "BookingApproval.test.tsx: FE-BAPP-001..003: только owner WAITING с пригодным id, без запретов по датам"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "APPROVED, REJECTED, CANCELED, null/отсутствующий status либо непригодный id"
+    when: "Строка отображается"
+    then: "Действий решения нет; статус не подменяется WAITING."
+  - id: FE-BAPP-003
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: BookingResults/decide: owner/user guards"
+      automated: "BookingApproval.test.tsx: FE-BAPP-001..003; BookingList.test.tsx: не загружает без пользователя и в скрытом разделе"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Открыты Мои бронирования или пользователь не выбран"
+    when: "UI отображается или handler вызван повторно"
+    then: "Действий владельца и PATCH нет."
+  - id: FE-BAPP-004
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: decide(true), bookingApi.decideBooking"
+      automated: "BookingApproval.test.tsx: FE-BAPP-004..010: решение true; bookingApi.test.ts: PATCH approved=true"
+      http_integration: "HTTP-001: №4 true -> 200 APPROVED; реальный decideBooking принял DTO."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Допустимая WAITING владельца"
+    when: "Подтвердить"
+    then: "Один PATCH /bookings/{id}?approved=true, header выбранного userId, без body; 200 даёт сообщение подтверждения и refresh."
+  - id: FE-BAPP-005
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: decide(false), bookingApi.decideBooking"
+      automated: "BookingApproval.test.tsx: FE-BAPP-004..010: решение false; bookingApi.test.ts: PATCH approved=false"
+      http_integration: "HTTP-001: №5 false -> 200 REJECTED; реальный decideBooking принял DTO."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Допустимая WAITING владельца"
+    when: "Отклонить"
+    then: "Один PATCH с approved=false и тем же контрактом; 200 даёт сообщение отклонения и refresh."
+  - id: FE-BAPP-006
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: decide/update: синхронный operationsRef guard"
+      automated: "BookingApproval.test.tsx: FE-BAPP-004..010; повторяющиеся bookingId используют один guard"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "События double click/Enter либо оба действия в одном render cycle"
+    when: "Первый PATCH уже инициирован"
+    then: "Синхронный guard по userId/bookingId предотвращает второй PATCH."
+  - id: FE-BAPP-007
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: BookingResults: disabled обеих кнопок, notice/aria-busy"
+      automated: "BookingApproval.test.tsx: FE-BAPP-004..010: решение, guard до render и refetch WAITING"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "PATCH booking A pending"
+    when: "Строка A отображается"
+    then: "Обе её кнопки disabled и есть доступный текст выполнения до согласования результата."
+  - id: FE-BAPP-008
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: requests/operations по bookingId"
+      automated: "BookingApproval.test.tsx: FE-BAPP-008/027; pending другой строки переживает refresh и remount результатов"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "A pending, B — другая WAITING"
+    when: "Решение по B"
+    then: "B обрабатывается независимо; завершение A не снимает guard B."
+  - id: FE-BAPP-009
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: refreshList/change, keyed BookingResults cleanup"
+      automated: "BookingApproval.test.tsx: FE-BAPP-004..010; FE-BAPP-011; старый list GET success/error после другого решения"
+      http_integration: "HTTP-002: GET списков owner/booker после PATCH; UI context/stale GET проверены mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "PATCH успешен"
+    when: "Запрашивается актуальный список"
+    then: "GET сохраняет state/from/size, заменяет строки серверными данными; старые GET инвалидированы."
+  - id: FE-BAPP-010
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: refreshList: серверный GET, notice вне строки"
+      automated: "BookingApproval.test.tsx: FE-BAPP-004..010: решение, guard до render и refetch WAITING"
+      http_integration: "HTTP-002: №4/5 отсутствуют в WAITING; UI notice проверен автоматически."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Активен WAITING"
+    when: "Решение успешно и GET обновил список"
+    then: "Обработанная запись исчезает; сообщение успеха остаётся доступным вне строки."
+  - id: FE-BAPP-011
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: BookingResults: empty from>0, Назад, сохранение query"
+      automated: "BookingApproval.test.tsx: FE-BAPP-011: последняя запись offset=20 исчезает, сохраняются контекст и Назад"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+      limits: "Пустая offset-страница подтверждена mock-тестом; индивидуальный браузерный протокол отсутствует."
+    given: "Исчезла последняя запись страницы from>0"
+    when: "Refresh вернул []"
+    then: "Offset сохраняется, показана пустая страница и доступна Назад; автоматических переходов/циклов нет."
+  - id: FE-BAPP-012
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: BookingResults: empty from=0, disabled Далее"
+      automated: "BookingApproval.test.tsx: FE-BAPP-004..010: ответ [] и сообщение успеха при WAITING from=0"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Последняя WAITING на from=0 обработана"
+    when: "GET вернул []"
+    then: "Показан empty текущего фильтра и успех, Далее недоступна."
+  - id: FE-BAPP-013
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: decisionError(400), decide catch -> reconcile"
+      automated: "BookingApproval.test.tsx: FE-BAPP-013/014/022: HTTP 400; 400 с GET WAITING допускает только новое явное решение"
+      http_integration: "HTTP-003: missing header/approved, invalid approved и четыре повторных/противоположных PATCH -> 400; UI/GET-уточнение ошибки проверены mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "PATCH вернул бизнес-ошибку 400"
+    when: "Обработка ошибки"
+    then: "Status-based сообщение, GET для уточнения и отсутствие auto-retry; не обещаются 409 или точная причина любого 400."
+  - id: FE-BAPP-014
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: decisionError(404), decide catch -> reconcile"
+      automated: "BookingApproval.test.tsx: FE-BAPP-013/014/022: HTTP 404; bookingApi.test.ts: неоднородное error body"
+      http_integration: "HTTP-003: не-owner, неизвестный user/booking -> 404; UI ошибки проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "PATCH вернул 404"
+    when: "Обработка ошибки"
+    then: "Сообщение об отсутствии/недоступности, без выдуманного 403 и без автоматического повторения."
+  - id: FE-BAPP-015
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: decide catch: unknown, guard, reconcile"
+      automated: "BookingApproval.test.tsx: FE-BAPP-015/016/024: unknown network/500/json/mismatch уточняется GET, без retry PATCH"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+      limits: "Фактическая потеря ответа после commit и серверный timeout не воспроизведены; проверена реакция на моделируемую ошибку."
+    given: "Network error, timeout или потеря ответа после возможного commit"
+    when: "Исход неизвестен"
+    then: "Показано предупреждение, обе мутации заблокированы; выполняется GET по id, PATCH не повторяется."
+  - id: FE-BAPP-016
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: reconcile: серверный terminal status, refreshList"
+      automated: "BookingApproval.test.tsx: FE-BAPP-015/016/024: GET с противоположным терминальным статусом"
+      http_integration: "HTTP-002: GET по ID от owner/booker возвращает конечные статусы; потеря ответа здесь не моделировалась."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Уточняющий GET показал терминальный статус, включая противоположный намерению"
+    when: "Ответ актуален"
+    then: "Показан серверный статус без приписывания изменения этому клиенту, список обновлён."
+  - id: FE-BAPP-017
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: reconcile: unknown WAITING/null/failure сохраняет guard"
+      automated: "BookingApproval.test.tsx: FE-BAPP-017: уточняющий GET WAITING/null/failure/404; unknown другой страницы доступен для ручного GET"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "После неизвестного PATCH GET вернул WAITING, null status или ошибку"
+    when: "Ответ обработан"
+    then: "Не заявляется rollback или безопасный retry PATCH; остаётся Проверить состояние через GET."
+  - id: FE-BAPP-018
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: App key/registry; BookingList cleanup/current"
+      automated: "BookingApproval.test.tsx: FE-BAPP-018/020: A -> B -> A; поздний finally A не снимает pending B; abort уточняющего GET"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Решение пользователя A pending"
+    when: "Выбран B, затем возможен возврат A"
+    then: "Header исходного запроса не меняется, результат/ошибка/finally A не меняют UI B; возврат не теряет guard и загружает свежие данные."
+  - id: FE-BAPP-019
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: presentation ref; операции выше keyed BookingResults"
+      automated: "BookingApproval.test.tsx: FE-BAPP-019: смена filter/mode/view; FE-BAPP-011: offset; pending другой строки переживает remount"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Есть pending PATCH"
+    when: "Меняется фильтр, mode, offset или раздел search/bookings"
+    then: "Переключение разрешено, новый GET использует новый контекст; guard операции переживает remount результатов."
+  - id: FE-BAPP-020
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: current: mounted/signal/controller identity; GET generation"
+      automated: "BookingApproval.test.tsx: FE-BAPP-018/020; поздний PATCH JSON; поздний finally; старый list GET success/error"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+      limits: "Порядок поздних callbacks подтверждён controlled promises, не сетевым экспериментом."
+    given: "Приходит устаревший success/error/finally или GET старого generation"
+    when: "Контекст уже сменился, включая A -> B -> A"
+    then: "Ответ не заменяет актуальные строки, сообщения, loading и guard новой операции."
+  - id: FE-BAPP-021
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: cleanup: abort controllers, mounted=false"
+      automated: "BookingApproval.test.tsx: FE-BAPP-021: unmount abort PATCH, поздний ответ не запускает GET"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+      limits: "Unmount проверяет frontend, отмена server commit не заявляется."
+    given: "Компонент приложения размонтирован во время PATCH"
+    when: "Cleanup и позднее завершение"
+    then: "Ожидание abort/invalidate, setState после unmount нет; отмена server commit не заявляется."
+  - id: FE-BAPP-022
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: HTTP 400 -> reconcile terminal -> refreshList"
+      automated: "BookingApproval.test.tsx: FE-BAPP-013/014/022: HTTP 400, GET уточняет чужое решение"
+      http_integration: "HTTP-003: последовательные решения по обработанным №4/5 -> 400; GET сохраняет статус. Это не PostgreSQL concurrency."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+      limits: "Завершённое решение другого клиента не доказывает корректность конкурентных транзакций."
+    given: "Другой клиент уже обработал WAITING"
+    when: "Наш PATCH получает 400 и затем GET"
+    then: "Показан фактический статус, действия исчезают; нет автоматического противоположного решения."
+  - id: FE-BAPP-023
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: saved phase отдельно от BookingResults error/retry"
+      automated: "BookingApproval.test.tsx: FE-BAPP-023: success PATCH и failure GET сохраняют успех; retry только GET"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "PATCH success, затем list GET failure"
+    when: "Ошибка отображается"
+    then: "Успех решения сохранён, retry повторяет только GET, старые кнопки не активируются."
+  - id: FE-BAPP-024
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: bookingApi.parseBookingResponse/decideBooking; unknown catch"
+      automated: "BookingApproval.test.tsx: nullable success DTO вызывает refetch; FE-BAPP-015/016/024; bookingApi.test.ts: nullable/malformed/id/status"
+      http_integration: "HTTP-001: обычный фактический DTO совместим с клиентом; nullable/повреждённый DTO и 5xx проверены только mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "200 с nullable DTO либо повреждённый/противоречивый ответ, или 5xx"
+    when: "Ответ проверяется"
+    then: "Nullable соответствует контракту и требует refresh; повреждение/противоречие/5xx ведут к уточнению без повторного PATCH и оптимистической подмены."
+  - id: FE-BAPP-025
+    status: implemented_and_partially_verified
+    verification: partially_verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: native buttons/group, labels, busy/status/alert, loaded focus; App.css focus-visible"
+      automated: "BookingApproval.test.tsx: FE-BAPP-025: native actions, accessible names, focus и busy/error linkage; завершение PATCH не перехватывает focus с фильтра"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+      limits: "Screen reader announcements отдельно не подтверждены; общий ручной PASS не заменяет эту проверку."
+    given: "Используются клавиатура и screen reader"
+    when: "Действие, ожидание, ошибка и исчезновение строки"
+    then: "Доступны labels, Enter/Space, Tab, visible focus, busy/live/error semantics и условное восстановление focus."
+  - id: FE-BAPP-026
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: App/BookingDialog и существующие getBookings/createBooking"
+      automated: "BookingApproval.test.tsx: FE-BAPP-026; App.test.tsx: поиск/создание/POST refresh; BookingList.test.tsx; ItemCard.test.tsx"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+    given: "Существующие поиск, own/owner просмотр и создание"
+    when: "Добавляется approval"
+    then: "Их контракты, фильтры, nullable rendering, pagination и POST-success refresh сохраняются; создание не вызывает PATCH."
+  - id: FE-BAPP-027
+    status: implemented_and_automated_verified
+    verification: verified
+    evidence:
+      implementation: "source_evidence.frontend; BookingList.tsx: query.revision + GET cleanup; savedAtStart; операции по id"
+      automated: "BookingApproval.test.tsx: FE-BAPP-008/027: независимые PATCH; старый list GET success/error после другого решения"
+      http_integration: "Отдельная HTTP-проверка этого UI-критерия не выполнялась; frontend проверен mocks."
+      manual_browser: "MANUAL-001: общий пользовательский PASS доступного чек-листа; индивидуальный результат критерия не предоставлен."
+      limits: "Перестановка GET проверена mocks, не PostgreSQL concurrency."
+    given: "Два решения по разным bookingId завершаются с перестановкой list GET"
+    when: "Применяются результаты"
+    then: "Старый GET не восстанавливает WAITING; итоговое чтение начато после завершённых решений, состояния строк независимы."
+
+test_scenarios:
+  execution_status: "Frontend mock-проверки и отдельная контролируемая HTTP-интеграция выполнены ранее. Пользователь подтвердил общий PASS доступных ручных сценариев без детализации. PostgreSQL concurrency и реальная потеря ответа после commit не проверены. В текущей синхронизации тесты/HTTP не повторялись."
+  existing_backend_coverage:
+    - "BookingServiceTest.approveTest параметризован true/APPROVED и false/REJECTED, проверяет вызов findByIdForUpdate/save; Mockito."
+    - "approveTest_ByNotOwner проверяет NotFoundException; approveTest_ForNotWaitingBooking проверяет APPROVED + true -> ValidationException."
+    - "Server controller approveTest проверяет false -> service и 200; gateway controller параметризует оба boolean и missing approved -> 400."
+    - "BookingClientTest проверяет PATCH query, пустое body и общий header через expectRequest; generated tests — enum и JSON. Gateway mock с полем approved не является реальной response schema."
+    - "BookingRepositoryTest использует DataJpaTest и не содержит конкурентного findByIdForUpdate теста. Нет найденных approval-тестов отсутствующего user/booking, полной матрицы REJECTED/CANCELED и двух транзакций. Это вывод чтения, не результаты прогона."
+  automated:
+    framework: "Существующие Vitest, Testing Library, jsdom; mocked fetch и управляемые promises, без новых зависимостей."
+    api_unit:
+      criteria: [FE-BAPP-004, FE-BAPP-005, FE-BAPP-013, FE-BAPP-014, FE-BAPP-015, FE-BAPP-024]
+      scenarios: "Точные PATCH URL/header/empty body/signal, GET по id; 200 full/nullable, malformed JSON/shape/enum/id/status, non-JSON 400/404/5xx, rejected fetch."
+    component:
+      criteria: [FE-BAPP-001, FE-BAPP-002, FE-BAPP-003, FE-BAPP-006, FE-BAPP-007, FE-BAPP-008, FE-BAPP-009, FE-BAPP-010, FE-BAPP-011, FE-BAPP-012, FE-BAPP-023, FE-BAPP-025]
+      scenarios: "Матрица visibility, nullable/duplicate id, double activation до rerender, блокировка обеих кнопок и независимая строка; WAITING refetch, empty offsets 0/20, failure GET, focus/live regions."
+    lifecycle_and_reliability:
+      criteria: [FE-BAPP-015, FE-BAPP-016, FE-BAPP-017, FE-BAPP-018, FE-BAPP-019, FE-BAPP-020, FE-BAPP-021, FE-BAPP-022, FE-BAPP-027]
+      scenarios: "Controlled promises: A -> B -> A, filter/mode/page/view remount, stale success/error/finally, unmount, два PATCH разных id и переставленные GET. Потерянный ответ после моделируемого server success; GET terminal/opposite/WAITING/null/404/failure. Не считать mocks доказательством DB concurrency."
+    regression:
+      criteria: [FE-BAPP-026]
+      scenarios: "Существующие App, BookingList, bookingApi и создание; поиск, POST payload, один POST success-refresh from=0, query filters/status separation и отсутствие PATCH в own."
+  http_integration:
+    evidence: [HTTP-001, HTTP-002, HTTP-003]
+    execution: "Выполнена ранее через localhost:5173; результаты в verification_results.integration. Не браузерная автоматизация."
+  manual_browser:
+    evidence: MANUAL-001
+    checklist_source: "Предыдущий ответ текущего диалога: последовательный браузерный чек-лист, шаги 1–10; отдельного файла протокола нет."
+    execution: "Пользователь подтвердил успешное прохождение всех доступных ручных проверок. Конкретные bookingId, дополнительные POST, финальные данные, версия браузера и результаты отдельных шагов не сообщены."
+    checklist_scope:
+      - "Visibility own/owner/WAITING, успешные решения, замедленная сеть, disabled и повторные нажатия."
+      - "Network PATCH/GET, WAITING refetch, фильтры, смена пользователя/раздела и статусы арендатора."
+      - "HTTP-ошибка, блокировка PATCH до отправки, неизвестный результат, ручной GET и ошибка list GET после успеха."
+      - "Клавиатура, фокус, адаптивность и регрессии просмотра/поиска/создания; без отдельного подтверждения screen reader."
+    evidence_limit: "Это scope подготовленного чек-листа и общее подтверждение пользователя, не индивидуальные PASS каждого шага. Request blocking/Offline не доказывают потерю ответа после commit."
+  future_verification:
+    scenarios:
+      - "PostgreSQL: два конкурентных решения одного booking с контролем lock acquisition; фактические isolation, lock timeout/deadlock и HTTP mapping."
+      - "Контролируемая потеря downstream ответа после commit и восстановление через GET без повторного PATCH."
+      - "Отдельный протокол screen reader announcements; восстановление неизвестной операции после полного reload не реализовано и не подтверждено."
+      - "При необходимости отдельный runtime fixture для CANCELED, malformed header/path и пустой offset-страницы; текущая HTTP-сессия их не покрывает."
+
+known_limitations:
+  - id: FE-BAPP-LIM-001
+    description: "PESSIMISTIC_WRITE подтверждён кодом, не конкурентным runtime-тестом; isolation, lock wait и DB-specific ошибки неизвестны."
+  - id: FE-BAPP-LIM-002
+    description: "Нет idempotency/operation-status endpoint. После неопределённого PATCH GET с WAITING не доказывает отсутствие ещё выполняющейся операции; возможна длительная блокировка строки в UI."
+  - id: FE-BAPP-LIM-003
+    description: "Нет live updates: другой клиент может обработать строку между GET и кликом; ожидаемая обработка — отказ и свежее чтение."
+  - id: FE-BAPP-LIM-004
+    description: "Нет total и стабильной сортировки при равном start; offset-страницы могут смещаться. Пустая страница обрабатывается по существующей политике списка."
+  - id: FE-BAPP-LIM-005
+    description: "Nullable DTO, Java Long/JS safe integer и неоднородные ошибки сохраняются. Не вводить обязательный ownerId или строгий error JSON."
+  - id: FE-BAPP-LIM-006
+    description: "Нет проверки пересечений, времени решения и available в approve; lock одного booking не предотвращает одобрение пересекающихся bookings. Это отдельная backend/product задача."
+  - id: FE-BAPP-LIM-007
+    description: "Registry ограничен жизнью App; reload теряет сведения о незавершённом запросе. Новый GET обязателен, но exactly-once и окончательность раннего WAITING не гарантируются."
+
+open_questions:
+  - id: FE-BAPP-OQ-001
+    status: open
+    blocking: false
+    topic: unknown_outcome_waiting
+    question: "Как безопасно разрешать новое решение, если после потерянного ответа GET продолжает показывать WAITING? Нужен ли backend operation-status/idempotency или согласованный механизм завершённости?"
+    proposed_default: "Не повторять PATCH автоматически и удерживать mutating actions; разрешать только повторный GET. Временной порог не выдавать за доказательство завершения."
+    implementation_decision: "Консервативный вариант реализован: WAITING/null/ошибка GET после неизвестного PATCH не снимают guard. Повторный ручной GET доступен; один автоматический GET при возвращении в owner-контекст, без polling. Сам backend-вопрос остаётся открытым."
+  - id: FE-BAPP-OQ-002
+    status: open
+    blocking: false
+    topic: lock_runtime_contract
+    question: "Какие isolation/timeout действуют в runtime PostgreSQL и какой HTTP-контракт следует закрепить для lock failures?"
+    proposed_default: "Общие HTTP/unknown-outcome сообщения, отдельная PostgreSQL-проверка; не добавлять 409 по предположению."
+  - id: FE-BAPP-OQ-003
+    status: open
+    blocking: false
+    topic: future_business_restrictions
+    question: "Нужны ли ограничения решения по времени, доступности вещи и пересечениям?"
+    proposed_default: "Следовать существующему approve без дополнительных запретов; любые изменения требуют отдельного согласования domain/OpenAPI/backend."
+  - id: FE-BAPP-OQ-004
+    status: open
+    blocking: false
+    topic: cross_session_recovery
+    question: "Нужно ли восстанавливать сведения о незавершённом решении после reload/закрытия вкладки?"
+    proposed_default: "Без persistence в этой итерации; свежее серверное чтение, ограничения явно описаны."
+    implementation_decision: "Session registry в App переживает смену пользователей и результатов, но не reload. Persistence не добавлен; ограничение сохранено."
+
+verification_policy:
+  allowed_now: "Только синхронизация этого файла, read-only сверка кода/тестов, YAML parse с allowDuplicateKeys=false и git diff --check. Без HTTP и повторного запуска тестов."
+  not_performed: "В текущей синхронизации: HTTP, изменения БД, frontend/backend-тесты, генерация DTO, установка зависимостей, commit и push. Исторические HTTP и пользовательское ручное подтверждение записаны отдельно."
+  blocking_issues: "Для проектирования и реализации frontend с предложенными ограничениями не выявлены; runtime-locking требует будущей проверки, unknown WAITING — явно ограниченный сценарий."
+
+verification_results:
+  provenance: "Test/lint/build относятся к предыдущему этапу реализации; HTTP — к отдельному выполненному этапу; manual — к текущему подтверждению пользователя. Сейчас выполняются только YAML/whitespace и проверка области изменений."
+  frontend_test:
+    command: "npm.cmd run test из frontend/"
+    status: passed
+    files: 5
+    tests: 118
+    previous_tests: 66
+    added_tests: 52
+    evidence: "bookingApi.test.ts — PATCH/GET контракты и nullable/error matrix; BookingApproval.test.tsx — решения, guards, refetch, контексты, unknown outcome, late JSON/finally и accessibility semantics. Исходные App/BookingList/ItemCard тесты также прошли."
+  lint: { command: "npm.cmd run lint из frontend/", status: passed }
+  build: { command: "npm.cmd run build из frontend/", status: passed, toolchain: "TypeScript + Vite 8.3.8" }
+  acceptance:
+    count: 27
+    implemented: 27
+    automated_coverage: "FE-BAPP-001..027 покрыты mock HTTP/component сценариями из test_scenarios. Полные результаты относятся к 118 выполненным тестам, а не к 27 отдельным тестам."
+    fully_verified: 26
+    partially_verified: 1
+    unverified: 0
+    counting_policy: "verified означает выполнение критерия на соответствующем уровне: frontend-ветки подтверждаются mocks, без обязательного runtime-воспроизведения каждого сбоя. FE-BAPP-025 частичен из-за отсутствия отдельного screen reader подтверждения."
+    manual_evidence: "MANUAL-001 — общий пользовательский PASS, не индивидуальные browser PASS всех критериев."
+    browser_limit: "Screen reader announcements остаются NOT_VERIFIED; клавиатура/фокус/адаптивность входят в общий доступный чек-лист без протокола каждого шага."
+  integration:
+    status: passed_with_limitations
+    transport: "Vite localhost:5173 -> Gateway localhost:8080 -> Server localhost:9090 -> локальный PostgreSQL Compose. Функциональные запросы только через Vite; явное UTF-8 декодирование."
+    evidence_source: "Выполненный ранее контролируемый HTTP-скрипт текущего диалога; пользователь подтвердил результаты при финальной синхронизации."
+    HTTP-001:
+      result: PASS
+      summary: "Ровно два POST: №4/5, bookerId=1, ownerId=3, itemId=1. GET подтвердил WAITING. PATCH true для №4 -> 200 APPROVED, false для №5 -> 200 REJECTED; без body, с header владельца, прочие поля неизменны. Реальный bookingApi.ts, преобразованный Vite, принял ответы."
+    HTTP-002:
+      result: PASS
+      summary: "GET по ID от owner/booker подтвердил конечные статусы; обе записи есть в ALL owner/own, отсутствуют в WAITING; №5 есть в REJECTED обоих списков."
+    HTTP-003:
+      result: PASS
+      summary: "Не-owner, отсутствующий user/booking -> 404; отсутствующий header/approved, invalid approved -> 400. После негативных проверок обе заявки WAITING. Четыре повторных/противоположных PATCH -> 400, конечные статусы неизменны."
+      errors: "Неоднородны: server 404 JSON message/error/localDateTime передан как application/octet-stream; missing header/query — JSON timestamp/status/error/path; invalid approved — JSON error. BookingHttpError зависит от HTTP status, не error body."
+    data_at_end_of_http_stage: "№4 APPROVED, №5 REJECTED оставлены в БД; исходные №1–3 не изменялись. 2 POST и 12 последовательных PATCH, без auto-retry. После ручного этапа состояние не предоставлено и сейчас не запрашивалось."
+    limits: "Не проверялись UI callbacks/refetch, потеря ответа после commit, PostgreSQL concurrency, lock timeout/deadlock, CANCELED и malformed header/path. Последовательные PATCH не доказывают конкурентность."
+  manual_browser:
+    id: MANUAL-001
+    status: passed_available_checks_user_reported
+    source: "Текущее сообщение пользователя: успешно пройдены все доступные ручные проверки подготовленного чек-листа."
+    granularity: "Общий результат без индивидуального протокола, новых bookingId и итоговых статусов; отдельные наблюдения не реконструируются."
+    not_verified: "Screen reader announcements; реальная потеря ответа после commit; детерминированный порядок stale callbacks; PostgreSQL concurrency, lock timeout/deadlock; восстановление неопределённости после полного reload."
+  conservative_decisions:
+    - "Backend — источник истины; успешный PATCH вызывает refetch вместо optimistic update."
+    - "Автоматического повтора PATCH нет; неизвестный результат уточняется GET."
+    - "WAITING/null/ошибка GET после неопределённого PATCH не снимают mutating guard и не доказывают завершённость операции."
+    - "Успех PATCH отделён от ошибки последующего GET; повторяется только чтение."
+  remaining_verification:
+    postgres_concurrency: NOT_VERIFIED
+    response_loss_after_commit: NOT_VERIFIED
+    lock_timeout_and_deadlock: NOT_VERIFIED
+    unknown_outcome_after_full_reload: NOT_VERIFIED
+    screen_reader_announcements: NOT_VERIFIED
+  yaml: { parser: "SnakeYAML 2.4 SafeConstructor", allow_duplicate_keys: false, status: passed, unique_acceptance_ids: 27 }
+  whitespace: { command: "git diff --check; cached и отдельная no-index проверка новых файлов", status: passed }

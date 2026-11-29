@@ -3,6 +3,21 @@ application:
   purpose: "Приложение для обмена вещами между пользователями"
 
 modules:
+  frontend:
+    role: "Отдельное браузерное приложение для пользовательского интерфейса ShareIt"
+    location: frontend
+    runtime_application: true
+    build_system: "npm scripts; не входит в Gradle multi-module build"
+    responsibilities:
+      - "Отображение пользовательского интерфейса"
+      - "Управление локальным UI-состоянием и жизненным циклом HTTP-запросов"
+      - "Вызов внешнего HTTP API gateway без доступа к server или PostgreSQL"
+    communicates_with:
+      module: gateway
+      protocol: HTTP
+      client: "Browser Fetch API"
+      request_base: "Относительные URL текущего origin"
+      development_proxy: "Vite proxy направляет /items, /users и /bookings на http://localhost:8080"
   api-contract:
     role: "Общий Java-модуль generated HTTP DTO для gateway и server"
     publishes: "17 Java records и 2 enum, сгенерированные из specs/openapi/*.yaml"
@@ -36,14 +51,22 @@ module_dependencies:
     - "gateway -> api-contract"
     - "server -> api-contract"
   runtime:
+    - "frontend -> gateway по HTTP"
     - "gateway -> server по HTTP"
   absent:
     - "gateway и server не имеют прямой Gradle project dependency друг на друга"
+    - "frontend не является Gradle-модулем и не зависит от api-contract"
 
 technology:
   java: 21
   framework: "Spring Boot 3.5.6"
   build_tool: "Gradle Wrapper 8.14.6"
+  frontend:
+    ui: "React 19.3.1"
+    language: "TypeScript 6.0.3"
+    build_tool: "Vite 8.3.8"
+    lint: "ESLint 10"
+    package_manager: npm
   web: "Spring MVC"
   persistence:
     orm: "Spring Data JPA / Hibernate"
@@ -51,6 +74,7 @@ technology:
   transactions: "Spring @Transactional в сервисном слое server"
 
 functional_areas:
+  - frontend_catalog
   - users
   - items
   - bookings

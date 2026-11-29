@@ -1,0 +1,166 @@
+application: frontend
+feature: catalog_search
+status: implemented
+
+source_files:
+  - frontend/src/App.tsx
+  - frontend/src/App.test.tsx
+  - frontend/src/api/itemApi.ts
+  - frontend/src/api/userApi.ts
+  - frontend/src/components/UserSelector.tsx
+  - frontend/src/components/ItemCard.tsx
+  - frontend/src/test/setup.ts
+  - frontend/src/types/Item.ts
+  - frontend/src/types/User.ts
+  - frontend/vite.config.ts
+
+automated_testing:
+  runner: Vitest
+  component_library: React Testing Library
+  environment: jsdom
+  isolation:
+    - "HTTP-вызовы подменяются mocked fetch и не требуют запущенного backend."
+    - "Debounce проверяется через fake timers без ожидания реального времени."
+
+responsibilities:
+  - "Принимать поисковую строку пользователя и управлять состояниями каталога."
+  - "Выполнять поиск вещей через внешний HTTP API gateway."
+  - "Отменять устаревшую работу поиска и не применять её результаты к актуальному UI."
+
+runtime_interaction:
+  client: "Browser Fetch API"
+  gateway:
+    method: GET
+    path: /items/search
+    development_routing: "Vite proxy направляет /items на http://localhost:8080"
+    parameters:
+      - { name: X-Sharer-User-Id, in: header, value: "String(selectedUserId)", required: true }
+      - { name: text, in: query, value: "trimmed search string", required: true }
+      - { name: from, in: query, value: "0", required: true }
+      - { name: size, in: query, value: "20", required: true }
+    success_response:
+      type: "Item[]"
+      item_fields: [id, name, description, available]
+    http_error: "Любой response.ok=false преобразуется в ошибку с HTTP status."
+    network_error: "Сообщение объекта Error отображается пользователю; для неизвестного значения используется 'Неизвестная ошибка'."
+
+search_flow:
+  input:
+    control: "input type=search"
+    availability: "Доступен только после успешной загрузки списка и явного выбора пользователя."
+    normalization: "Пробелы по краям удаляются через trim перед проверкой и HTTP-запросом."
+  on_change:
+    - "Новое значение сохраняется в search."
+    - "Предыдущие items и error очищаются."
+    - "Для непустого после trim значения при выбранном пользователе loading устанавливается в true; иначе — в false."
+  debounce:
+    delay_ms: 400
+    behavior: "HTTP-запрос начинается только если значение search не изменилось в течение задержки."
+  cancellation:
+    mechanism: AbortController
+    cleanup: "При изменении search, selectedUserId или размонтировании очищается debounce-таймер и отменяется начатый HTTP-запрос."
+    abort_error_visibility: "Отмена не отображается как пользовательская ошибка."
+  stale_result_protection:
+    behavior: "Ответ, ошибка и finally устаревшего эффекта не изменяют items, error или loading."
+    guards: [search_cycle_id, "AbortSignal.aborted"]
+
+ui_states:
+  user_unselected:
+    condition: "Список пользователей ещё не готов либо selectedUserId отсутствует."
+    request: none
+    loading: false
+    items: []
+    message: "Выберите пользователя для поиска"
+  empty_query:
+    condition: "search.trim() является пустой строкой"
+    request: none
+    loading: false
+    items: []
+    message: "Введите название вещи для поиска"
+  loading:
+    condition: "Пользователь выбран, введена непустая строка, debounce или актуальный HTTP-запрос ещё не завершён"
+    message: "Загрузка вещей..."
+  success_with_results:
+    condition: "Актуальный запрос успешно вернул непустой массив"
+    rendering: "Каждая вещь отображается компонентом ItemCard."
+  success_without_results:
+    condition: "Актуальный запрос успешно вернул пустой массив"
+    message: "По вашему запросу ничего не найдено"
+  error:
+    condition: "Актуальный HTTP-запрос завершился HTTP-ошибкой или ошибкой сети"
+    rendering: "Показывается сообщение ошибки; список и сообщение об отсутствии результатов не отображаются."
+
+item_card:
+  component: ItemCard
+  displayed_fields:
+    - "name"
+    - "description"
+    - "available как 'Доступно' или 'Недоступно'"
+  booking:
+    implemented: true
+    button_text: "Забронировать"
+    button_state: "Доступна только при selectedUserId, item.available=true и отсутствии активного booking submit."
+    accessibility:
+      disabled: "Нативный disabled отражает недоступность действия."
+      focus: "После закрытия формы фокус возвращается на кнопку, если карточка ещё существует."
+    action: "Открывает единственный BookingDialog по specs/frontend/booking-creation.yaml."
+
+acceptance_criteria:
+  - id: FE-CATALOG-001
+    given: "Пользователь последовательно вводит символы непустой поисковой строки быстрее 400 мс."
+    when: "После последнего изменения прошло меньше 400 мс."
+    then: "GET /items/search ещё не отправлен; после 400 мс без изменений отправляется запрос для последнего значения."
+  - id: FE-CATALOG-002
+    given: "Поисковая строка после trim непустая."
+    when: "Начинается актуальный поиск."
+    then: "Запрос содержит text с обрезанными краевыми пробелами, from=0, size=20 и X-Sharer-User-Id выбранного пользователя."
+  - id: FE-CATALOG-003
+    given: "Запущен debounce или HTTP-запрос для предыдущего значения search."
+    when: "Пользователь изменяет search, включая возврат к ранее использованной строке."
+    then: "Предыдущие таймер и запрос отменяются, для нового значения создаётся новый цикл поиска, а loading завершается только актуальным циклом."
+  - id: FE-CATALOG-004
+    given: "Устаревший HTTP-запрос завершился после изменения search."
+    when: "Его Promise возвращает результат, ошибку или выполняет finally."
+    then: "Он не изменяет items, error или loading."
+  - id: FE-CATALOG-005
+    given: "Пользователь очищает строку или вводит только пробелы."
+    when: "Обрабатывается новое значение."
+    then: "Запрос не отправляется, items очищаются, loading=false и отображается приглашение ввести название."
+  - id: FE-CATALOG-006
+    given: "Актуальный запрос успешно вернул вещи."
+    when: "Результат применяется к UI."
+    then: "loading=false, error отсутствует, каждая вещь отображается отдельным ItemCard."
+  - id: FE-CATALOG-007
+    given: "Актуальный запрос успешно вернул пустой массив."
+    when: "Результат применяется к UI."
+    then: "loading=false и отображается сообщение об отсутствии результатов."
+  - id: FE-CATALOG-008
+    given: "Актуальный запрос завершился HTTP-ошибкой или ошибкой сети."
+    when: "Ошибка обрабатывается."
+    then: "loading=false и пользователь видит сообщение ошибки."
+  - id: FE-CATALOG-009
+    given: "HTTP-запрос отменён cleanup текущего эффекта."
+    when: "Отмена приводит к отклонению Promise."
+    then: "Пользовательская ошибка отмены не отображается."
+  - id: FE-CATALOG-010
+    given: "Отображается любая ItemCard."
+    when: "Пользователь видит кнопку 'Забронировать'."
+    then: "Кнопка открывает BookingDialog только для available Item при выбранном пользователе; остальные состояния используют native disabled."
+
+limitations:
+  - id: FE-CATALOG-LIM-001
+    description: "Dev-only selector подставляет произвольный X-Sharer-User-Id и не является аутентификацией; production-идентификация не реализована."
+  - id: FE-CATALOG-LIM-002
+    description: "Пагинация в UI отсутствует; каждый запрос всегда использует from=0 и size=20."
+  - id: FE-CATALOG-LIM-004
+    description: "При пустом поиске общий каталог не загружается; показывается только приглашение ввести название."
+
+open_questions:
+  - id: FE-CATALOG-OQ-001
+    question: "Как frontend должен безопасно получать идентификатор текущего пользователя в production вместо dev-only selector?"
+  - id: FE-CATALOG-OQ-002
+    question: "Какой production-маршрут и способ размещения frontend относительно gateway должны использоваться вне Vite dev server?"
+  - id: FE-CATALOG-OQ-003
+    question: "Нужна ли пользовательская пагинация или иной способ загрузки результатов после первых 20 вещей?"
+  - id: FE-CATALOG-OQ-006
+    question: "Должен ли пустой поиск в будущем отображать общий каталог или сохранять текущее приглашение к вводу?"
