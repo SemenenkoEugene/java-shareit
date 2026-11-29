@@ -1,17 +1,18 @@
-import {useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useRef, useState} from 'react'
 import {searchItems} from './api/itemApi'
 import {getUsers} from './api/userApi'
 import BookingDialog from './components/BookingDialog'
 import BookingList from './components/BookingList'
 import ItemCard from './components/ItemCard'
+import ItemManagement from './components/ItemManagement'
 import UserSelector, {type UsersStatus} from './components/UserSelector'
-import type {Item} from './types/Item'
+import type {Item, ItemRecoveryRegistry, ItemWriteState} from './types/Item'
 import type {User} from './types/User'
 import type {BookingDecisionRegistry} from './types/Booking'
 import './App.css'
 
 function App() {
-    const [view, setView] = useState<'search' | 'bookings'>('search')
+    const [view, setView] = useState<'search' | 'bookings' | 'items'>('search')
     const [bookingsRefresh, setBookingsRefresh] = useState(0)
     const [search, setSearch] = useState('')
     const [items, setItems] = useState<Item[]>([])
@@ -28,6 +29,10 @@ function App() {
     const searchCycle = useRef(0)
     const bookingOpener = useRef<HTMLButtonElement | null>(null)
     const [bookingDecisions] = useState<BookingDecisionRegistry>(() => new Map())
+    const [itemRecovery] = useState<ItemRecoveryRegistry>(() => new Map())
+    const dirtyCatalogUsers = useRef(new Set<number>())
+    const pendingItemUsers = useRef(new Set<number>())
+    const [searchRefresh, setSearchRefresh] = useState(0)
     const searchInput = useRef<HTMLInputElement>(null)
 
     useEffect(() => {
@@ -97,7 +102,27 @@ function App() {
             window.clearTimeout(timeoutId)
             controller.abort()
         }
-    }, [search, selectedUserId])
+    }, [search, selectedUserId, searchRefresh])
+
+    const handleItemWriteState = useCallback((userId: number, state: ItemWriteState) => {
+        if (state === 'pending') pendingItemUsers.current.add(userId)
+        else pendingItemUsers.current.delete(userId)
+        if (state === 'changed') dirtyCatalogUsers.current.add(userId)
+    }, [])
+
+    function changeView(next: typeof view) {
+        if (next === 'search' && view !== 'search' && selectedUserId !== null
+            && (pendingItemUsers.current.has(selectedUserId) || dirtyCatalogUsers.current.has(selectedUserId))) {
+            // Clear before exposing the catalog, including a write whose wait is aborted on exit.
+            searchCycle.current += 1
+            dirtyCatalogUsers.current.delete(selectedUserId)
+            setItems([])
+            setError(null)
+            setLoading(search.trim().length > 0)
+            setSearchRefresh(value => value + 1)
+        }
+        setView(next)
+    }
 
     function handleSearchChange(value: string) {
         setSearch(value)
@@ -173,8 +198,9 @@ function App() {
             </section>
 
             <nav className="view-controls" aria-label="Раздел приложения">
-                <button type="button" aria-pressed={view === 'search'} onClick={() => setView('search')}>Поиск вещей</button>
-                <button type="button" aria-pressed={view === 'bookings'} onClick={() => setView('bookings')}>Бронирования</button>
+                <button type="button" aria-pressed={view === 'search'} onClick={() => changeView('search')}>Поиск вещей</button>
+                <button type="button" aria-pressed={view === 'bookings'} onClick={() => changeView('bookings')}>Бронирования</button>
+                <button type="button" aria-pressed={view === 'items'} onClick={() => changeView('items')}>Мои вещи</button>
             </nav>
 
             <section className="catalog" hidden={view !== 'search'}>
@@ -222,8 +248,12 @@ function App() {
                 )}
             </section>
 
-            <BookingList key={selectedUserId ?? 'none'} userId={selectedUserId}
+            <BookingList key={`bookings:${selectedUserId ?? 'none'}`} userId={selectedUserId}
                 active={view === 'bookings'} refresh={bookingsRefresh} registry={bookingDecisions} />
+
+            {view === 'items' && <ItemManagement key={`items:${selectedUserId ?? 'none'}`}
+                userId={usersStatus === 'ready' ? selectedUserId : null}
+                registry={itemRecovery} onWriteState={handleItemWriteState} />}
 
             {bookingNotice && (
                 <p className="booking-notice" role="alert">
