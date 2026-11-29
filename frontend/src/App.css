@@ -262,3 +262,25 @@
 .booking-rows dd {
   margin: 4px 0 12px;
 }
+
+.booking-decision {
+  margin-block: 12px;
+  padding: 12px;
+  border-left: 3px solid #64748b;
+  overflow-wrap: anywhere;
+}
+
+.booking-list button:disabled {
+  cursor: not-allowed;
+}
+
+.booking-list h2:focus {
+  outline: 2px solid #2563eb;
+  outline-offset: 4px;
+}
+
+@media (max-width: 600px) {
+  .booking-list { padding: 16px; }
+  .booking-list-controls select { max-width: 100%; }
+  .booking-rows li { padding: 12px; }
+}

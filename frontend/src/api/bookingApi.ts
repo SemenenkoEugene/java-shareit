@@ -13,6 +13,39 @@ export class BookingHttpError extends Error {
     }
 }
 
+export async function decideBooking(bookingId: number, approved: boolean, userId: number,
+    signal?: AbortSignal): Promise<BookingResponse> {
+    const response = await fetch(`/bookings/${bookingId}?approved=${approved}`, {
+        method: 'PATCH', headers: {'X-Sharer-User-Id': String(userId)}, signal
+    })
+    if (response.status !== 200) throw new BookingHttpError(response.status, 'изменить статус бронирования')
+    try {
+        const booking = parseBookingResponse(await response.json())
+        if ((booking.id != null && booking.id !== bookingId)
+            || (booking.status != null && booking.status !== (approved ? 'APPROVED' : 'REJECTED'))) {
+            throw new Error('Ответ не соответствует решению')
+        }
+        return booking
+    } catch (cause) {
+        throw new Error('Не удалось проверить ответ изменения статуса.', {cause})
+    }
+}
+
+export async function getBookingById(bookingId: number, userId: number,
+    signal?: AbortSignal): Promise<BookingResponse> {
+    const response = await fetch(`/bookings/${bookingId}`, {
+        method: 'GET', headers: {'X-Sharer-User-Id': String(userId)}, signal
+    })
+    if (response.status !== 200) throw new BookingHttpError(response.status, 'проверить статус бронирования')
+    try {
+        const booking = parseBookingResponse(await response.json())
+        if (booking.id != null && booking.id !== bookingId) throw new Error('Другой bookingId')
+        return booking
+    } catch (cause) {
+        throw new Error('Некорректный ответ при проверке статуса бронирования.', {cause})
+    }
+}
+
 export async function getBookings(
     userId: number,
     mode: BookingMode,

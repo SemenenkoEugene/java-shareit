@@ -7,6 +7,7 @@ import ItemCard from './components/ItemCard'
 import UserSelector, {type UsersStatus} from './components/UserSelector'
 import type {Item} from './types/Item'
 import type {User} from './types/User'
+import type {BookingDecisionRegistry} from './types/Booking'
 import './App.css'
 
 function App() {
@@ -26,6 +27,7 @@ function App() {
     const [bookingNotice, setBookingNotice] = useState<string | null>(null)
     const searchCycle = useRef(0)
     const bookingOpener = useRef<HTMLButtonElement | null>(null)
+    const [bookingDecisions] = useState<BookingDecisionRegistry>(() => new Map())
     const searchInput = useRef<HTMLInputElement>(null)
 
     useEffect(() => {
@@ -221,7 +223,7 @@ function App() {
             </section>
 
             <BookingList key={selectedUserId ?? 'none'} userId={selectedUserId}
-                active={view === 'bookings'} refresh={bookingsRefresh} />
+                active={view === 'bookings'} refresh={bookingsRefresh} registry={bookingDecisions} />
 
             {bookingNotice && (
                 <p className="booking-notice" role="alert">
